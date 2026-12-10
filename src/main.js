@@ -1116,7 +1116,7 @@ scene("gameover", () => {
   ]);
 
   makeButton({
-    label: "Retry?",
+    label: "Retry??",
     textSize: 30,
     w: 170,
     h: 65,
