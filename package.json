@@ -1,18 +1,21 @@
 {
-	"name": "EverythingSword",
-	"type": "module",
-	"scripts": {
-		"build": "vite build",
-		"dev": "vite",
-		"preview": "vite preview",
-		"zip": "bun run build && cd dist && zip-a-folder \"**/*\" game.zip -q"
-	},
-	"dependencies": {
-		"kaplay": "^4000.0.0-alpha.28"
-	},
-	"devDependencies": {
-		"@types/node": "^26.6.12",
-		"vite": "^8.4.2",
-		"zip-a-folder": "^7.4.1"
-	}
+  "name": "EverythingSword",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite",
+    "preview": "bun run build && wrangler dev",
+    "zip": "bun run build && cd dist && zip-a-folder \"**/*\" game.zip -q",
+    "deploy": "bun run build && wrangler deploy"
+  },
+  "dependencies": {
+    "kaplay": "^4000.0.0-alpha.28"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^1.72.1",
+    "@types/node": "^26.6.12",
+    "vite": "^8.4.2",
+    "wrangler": "^4.173.1",
+    "zip-a-folder": "^7.4.1"
+  }
 }

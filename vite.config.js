@@ -1,5 +1,7 @@
 import { defineConfig } from "vite";
 
+import { cloudflare } from "@cloudflare/vite-plugin";
+
 export default defineConfig(({ mode }) => ({
     // Paths like the script src will be relative in the output index.html
     // Recommended when publishing on sites like itch.io
@@ -23,10 +25,8 @@ export default defineConfig(({ mode }) => ({
             },
         },
     },
-    plugins: [
-        // Disable messages by removing this line
-        kaplayCongrats(),
-    ],
+    plugins: [// Disable messages by removing this line
+    kaplayCongrats(), cloudflare()],
 }));
 
 function kaplayCongrats() {
@@ -40,4 +40,4 @@ function kaplayCongrats() {
             process.stdout.write(`\n${line}\n${msg}\n${line}\n`);
         },
     };
-};
+}
