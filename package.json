@@ -1,0 +1,18 @@
+{
+	"name": "EverythingSword",
+	"type": "module",
+	"scripts": {
+		"build": "vite build",
+		"dev": "vite",
+		"preview": "vite preview",
+		"zip": "bun run build && cd dist && zip-a-folder \"**/*\" game.zip -q"
+	},
+	"dependencies": {
+		"kaplay": "^4000.0.0-alpha.28"
+	},
+	"devDependencies": {
+		"@types/node": "^26.6.12",
+		"vite": "^8.4.2",
+		"zip-a-folder": "^7.4.1"
+	}
+}
