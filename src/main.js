@@ -228,12 +228,12 @@ const CONFIG = {
     damagePerKill: 2.5,
     enemySpriteChance: 0.25, // 25% chance to stick the enemy's sprite; 75% random junk/weapon rects
     absorbedScaleRatio: 0.36, // Shrinks absorbed enemy sprites when they appear on the blade
+    maxVisualChunks: 65, // Keeps FPS locked at 60 across all scale tiers
   },
 };
 
 // ==========================================
 // ENEMY POOLS (BY ACT / REGION)
-// Swap `sprite: "bean"` with custom sprites (e.g. "goblin", "skeleton") anytime!
 // ==========================================
 const DUNGEON_ENEMY_POOL = [
   {
@@ -288,7 +288,6 @@ const DUNGEON_ENEMY_POOL = [
 
 // ==========================================
 // SWORD ABSORPTION CLUTTER / WEAPON POOL
-// Usually absorbed on kill; enemy sprites appear occasionally via enemySpriteChance.
 // ==========================================
 const DUNGEON_SWORD_JUNK_POOL = [
   { name: "Throwing Knife", sprite: null, w: 30, h: 8, tint: [85, 95, 105] },
@@ -304,6 +303,8 @@ function createInitialSwordState() {
   const sCfg = CONFIG.everythingSword;
   return {
     kills: 0,
+    tierScale: 1,
+    visualTipOverride: null,
     // Tightly overlapped cluster of the weapons the hilt ate in your bag
     chunks: [
       { ...DUNGEON_SWORD_JUNK_POOL[1], dist: 14, sideOffset: -3, angle: -14 },
@@ -313,9 +314,16 @@ function createInitialSwordState() {
       { ...DUNGEON_SWORD_JUNK_POOL[1], dist: 64, sideOffset: -2, angle: -8 },
     ],
     getStats() {
+      const baseVisual =
+        this.visualTipOverride !== null
+          ? this.visualTipOverride
+          : sCfg.visualBaseLength + this.kills * sCfg.lengthPerKill;
       return {
-        length: sCfg.baseLength + this.kills * sCfg.lengthPerKill,
-        visualLength: sCfg.visualBaseLength + this.kills * sCfg.lengthPerKill,
+        length:
+          this.visualTipOverride !== null
+            ? Math.max(130, this.visualTipOverride + 26)
+            : sCfg.baseLength + this.kills * sCfg.lengthPerKill,
+        visualLength: baseVisual,
         bladeWidth: sCfg.baseWidth + this.kills * sCfg.widthPerKill,
         swingWidth: sCfg.baseSwingWidth + this.kills * sCfg.swingWidthPerKill,
         damage: sCfg.baseDamage + this.kills * sCfg.damagePerKill,
@@ -325,10 +333,11 @@ function createInitialSwordState() {
   };
 }
 
-// Clones swordState at stage entry so dying and retrying restores the exact start-of-stage sword
 function cloneSwordState(state) {
   const cloned = createInitialSwordState();
   cloned.kills = state.kills;
+  cloned.tierScale = state.tierScale ?? 1;
+  cloned.visualTipOverride = state.visualTipOverride ?? null;
   cloned.chunks = state.chunks.map((chunk) => ({
     ...chunk,
     tint: chunk.tint ? [...chunk.tint] : undefined,
@@ -336,11 +345,46 @@ function cloneSwordState(state) {
   return cloned;
 }
 
+// Compresses existing sword chunks down toward the hilt when you scale up to a giant tier
+function compressSwordTier(swordState, factor = 0.34, newBaseTip = 140) {
+  swordState.tierScale = (swordState.tierScale ?? 1) * factor;
+  let maxEdge = 24;
+
+  for (const chunk of swordState.chunks) {
+    chunk.dist = Math.max(8, chunk.dist * factor);
+    chunk.sideOffset *= factor;
+    if (chunk.w) chunk.w = Math.max(5, chunk.w * factor);
+    if (chunk.h) chunk.h = Math.max(4, chunk.h * factor);
+    if (chunk.circleR) chunk.circleR = Math.max(4, chunk.circleR * factor);
+    if (chunk.scale) chunk.scale = Math.max(0.08, chunk.scale * factor);
+
+    const halfSize = Math.max(
+      (chunk.w ?? 0) * 0.5,
+      chunk.circleR ?? 0,
+      (chunk.scale ?? 0) * 20,
+    );
+    maxEdge = Math.max(maxEdge, chunk.dist + halfSize);
+  }
+
+  const cap = CONFIG.everythingSword.maxVisualChunks;
+  if (swordState.chunks.length > cap) {
+    swordState.chunks = swordState.chunks.slice(swordState.chunks.length - cap);
+  }
+
+  swordState.visualTipOverride = Math.max(newBaseTip, maxEdge + 12);
+}
+
 // Shared controller for rendering, swinging, and scaling The Everything Sword
 function attachEverythingSword(
   player,
   swordState,
-  { onGrow, junkPool = DUNGEON_SWORD_JUNK_POOL } = {},
+  {
+    onGrow,
+    junkPool = DUNGEON_SWORD_JUNK_POOL,
+    hiltScale = 1,
+    anchorOffset = vec2(0, 4),
+    baseReachBonus = 28,
+  } = {},
 ) {
   const { enemy: eCfg, everythingSword: sCfg } = CONFIG;
   let firewaiting = false;
@@ -348,36 +392,35 @@ function attachEverythingSword(
   let swingDir = 1;
   let lastKillShakeTime = -1;
 
-  const weaponRig = player.add([pos(0, 4), rotate(0), scale(1, 1), z(2)]);
+  const weaponRig = player.add([pos(anchorOffset), rotate(0), scale(1, 1), z(2)]);
 
   // Golden hilt + crossguard
   weaponRig.add([
-    rect(22, 10, { radius: 3 }),
-    pos(12, 0),
+    rect(22 * hiltScale, 10 * hiltScale, { radius: 3 * hiltScale }),
+    pos(12 * hiltScale, 0),
     anchor("left"),
     color(235, 195, 70),
-    outline(2, BLACK),
+    outline(Math.max(2, Math.round(2 * hiltScale)), BLACK),
     z(2),
   ]);
   weaponRig.add([
-    rect(10, 38, { radius: 3 }),
-    pos(32, 0),
+    rect(10 * hiltScale, 38 * hiltScale, { radius: 3 * hiltScale }),
+    pos(32 * hiltScale, 0),
     anchor("center"),
     color(235, 195, 70),
-    outline(2, BLACK),
+    outline(Math.max(2, Math.round(2 * hiltScale)), BLACK),
     z(3),
   ]);
 
-  // No backing rectangle: the blade is built purely out of the attached items
-  const chunksLayer = weaponRig.add([pos(34, 0), z(2)]);
+  const chunksLayer = weaponRig.add([pos(34 * hiltScale, 0), z(2)]);
 
   function renderChunkVisual(chunk, popIn = false) {
     const baseComps = [
       pos(chunk.dist, chunk.sideOffset),
       anchor("center"),
-      rotate(chunk.angle),
+      rotate(chunk.angle ?? 0),
       spriteWiggle(0.5, 8),
-      z(2),
+      z(chunk.z ?? 2),
     ];
 
     let obj;
@@ -397,11 +440,52 @@ function attachEverythingSword(
           obj.scale = vec2(lerp(targetScale * 2.1, targetScale, t));
         });
       }
+    } else if (chunk.shape === "circle") {
+      const r = chunk.circleR ?? 22;
+      obj = chunksLayer.add([
+        circle(r),
+        color(...(chunk.tint ?? [180, 180, 200])),
+        outline(
+          Math.max(2, chunk.outlineW ?? 3),
+          rgb(...(chunk.outlineColor ?? [0, 0, 0])),
+        ),
+        scale(popIn ? 1.45 : 1),
+        ...baseComps,
+      ]);
+      if (popIn) {
+        let t = 0;
+        obj.onUpdate(() => {
+          if (t >= 1) return;
+          t = Math.min(1, t + dt() * 6);
+          obj.scale = vec2(lerp(1.45, 1, t));
+        });
+      }
+    } else if (chunk.shape === "triangle") {
+      const w = chunk.w ?? 56;
+      const h = chunk.h ?? 48;
+      obj = chunksLayer.add([
+        polygon([vec2(-w / 2, h / 2), vec2(0, -h / 2), vec2(w / 2, h / 2)]),
+        color(...(chunk.tint ?? [125, 118, 112])),
+        outline(3, BLACK),
+        scale(popIn ? 1.4 : 1),
+        ...baseComps,
+      ]);
+      if (popIn) {
+        let t = 0;
+        obj.onUpdate(() => {
+          if (t >= 1) return;
+          t = Math.min(1, t + dt() * 6);
+          obj.scale = vec2(lerp(1.4, 1, t));
+        });
+      }
     } else {
       obj = chunksLayer.add([
         rect(chunk.w ?? 26, chunk.h ?? 14, { radius: 3 }),
         color(...(chunk.tint ?? [150, 150, 150])),
-        outline(2, BLACK),
+        outline(
+          Math.max(2, chunk.outlineW ?? 2),
+          rgb(...(chunk.outlineColor ?? [0, 0, 0])),
+        ),
         scale(popIn ? 1.4 : 1),
         ...baseComps,
       ]);
@@ -425,13 +509,60 @@ function attachEverythingSword(
     if (onGrow) onGrow(st);
   }
 
+  // Directly weld a named landmark/celestial object onto the tip of the sword
+  function absorbCustomChunk(killPos, customChunk, growthAdvance = 36) {
+    const prevTip = swordState.getStats().visualLength;
+    swordState.kills += 1;
+
+    const placedChunk = {
+      dist: prevTip + growthAdvance * 0.45,
+      sideOffset: rand(-10, 10),
+      angle: rand(-22, 22),
+      z: 3,
+      ...customChunk,
+    };
+
+    if (swordState.visualTipOverride !== null) {
+      swordState.visualTipOverride = prevTip + growthAdvance;
+    }
+
+    swordState.chunks.push(placedChunk);
+    renderChunkVisual(placedChunk, true);
+    syncDimensions();
+
+    if (time() - lastKillShakeTime >= 0.09) {
+      lastKillShakeTime = time();
+      shake(4);
+    }
+
+    if (killPos) {
+      const popText = add([
+        text(`+${placedChunk.name}!`, { size: 26 }),
+        color(50, 165, 85),
+        pos(killPos.x, killPos.y - 28),
+        anchor("center"),
+        wiggle(1.0),
+        z(60),
+        {
+          update() {
+            this.pos.y -= 42 * dt();
+          },
+        },
+      ]);
+      wait(0.75, () => destroy(popText));
+    }
+  }
+
   function absorbKill(killPos, enemyArchetype = null) {
     const prevVisualLen = swordState.getStats().visualLength;
     swordState.kills += 1;
     const newStats = swordState.getStats();
 
-    // Keep side spread tight enough that every piece overlaps its neighbors with zero gaps
-    const maxSpread = newStats.bladeWidth * 0.36;
+    if (swordState.visualTipOverride !== null) {
+      swordState.visualTipOverride = prevVisualLen + sCfg.lengthPerKill;
+    }
+
+    const maxSpread = Math.min(34, newStats.bladeWidth * 0.36);
     const placement = {
       dist: rand(
         Math.max(12, prevVisualLen - 26),
@@ -461,7 +592,6 @@ function attachEverythingSword(
     renderChunkVisual(newChunk, true);
     syncDimensions();
 
-    // Gentle capped shake + cooldown so cleaving huge waves at high stages doesn't over-shake
     if (time() - lastKillShakeTime >= 0.09) {
       lastKillShakeTime = time();
       shake(Math.min(3.5, 1.8 + swordState.kills * 0.015));
@@ -483,7 +613,7 @@ function attachEverythingSword(
     wait(0.65, () => destroy(popText));
   }
 
-  function swing(aimDir, onHitEnemy) {
+  function swing(aimDir, onHitEnemy, { reachOverride, widthOverride } = {}) {
     if (firewaiting) return;
     const st = swordState.getStats();
     const perpDir = vec2(-aimDir.y, aimDir.x);
@@ -495,10 +625,12 @@ function attachEverythingSword(
       swingTilt = 0;
     });
 
-    const totalReach = st.length + 28;
+    const totalReach = reachOverride ?? st.length + baseReachBonus;
+    const slashW = widthOverride ?? st.swingWidth;
+
     const slash = player.add([
-      rect(totalReach, st.swingWidth, { radius: 14 }),
-      pos(aimDir.scale(totalReach / 2 + 12)),
+      rect(totalReach, slashW, { radius: 14 }),
+      pos(aimDir.scale(totalReach / 2 + 12 * hiltScale)),
       rotate(aimDir.angle()),
       color(255, 245, 210),
       outline(3, BLACK),
@@ -512,10 +644,10 @@ function attachEverythingSword(
       const toEnemy = enemy.pos.sub(player.pos);
       const forward = toEnemy.dot(aimDir);
       const side = Math.abs(toEnemy.dot(perpDir));
-      const enemyRad = enemy.radius ?? eCfg.radius;
+      const enemyRad = enemy.hitRadius ?? eCfg.radius;
 
-      const inReach = forward >= -15 && forward <= totalReach + enemyRad;
-      const inWidth = side <= st.swingWidth / 2 + enemyRad;
+      const inReach = forward >= -25 && forward <= totalReach + enemyRad;
+      const inWidth = side <= slashW / 2 + enemyRad;
 
       if (inReach && inWidth) {
         const pushDir = toEnemy.slen() > 0 ? toEnemy : aimDir;
@@ -534,7 +666,18 @@ function attachEverythingSword(
     weaponRig.angle = aimDir.angle() + (facingLeft ? -swingTilt : swingTilt);
   }
 
-  return { swing, updateAim, absorbKill };
+  function setRigScale(s) {
+    weaponRig.scale.x = s;
+  }
+
+  return {
+    swing,
+    updateAim,
+    absorbKill,
+    absorbCustomChunk,
+    setRigScale,
+    weaponRig,
+  };
 }
 
 // Shared room builder for dungeon, pedestal, ambush, Everything Sword, and boss rooms
@@ -955,13 +1098,13 @@ function createWeaponCycleHud() {
   return { refresh };
 }
 
-// Act 1 enemy counts (Room 1 includes the WASD + Left-Click floor guide)
+// Act 1 enemy counts
 const ROOM_WAVES = [4, 7];
 
 // Act 4 Everything Sword enemy counts
 const SWORD_ROOM_WAVES = [8, 15, 24];
 
-// Extra enemy waves spawned inside the last room before the boss (2 extra waves)
+// Extra enemy waves spawned inside the last room before the boss
 const FINAL_SWORD_ROOM_EXTRA_WAVES = [30, 38];
 
 scene("menu", () => {
@@ -1149,7 +1292,7 @@ scene(
 );
 
 // ==========================================
-// ACT 1: NORMAL WEAPON CYCLE ROOMS (ROOM 1 HAS CONTROLS GUIDE)
+// ACT 1: NORMAL WEAPON CYCLE ROOMS
 // ==========================================
 scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
   const { room: rCfg, player: pCfg, enemy: eCfg } = CONFIG;
@@ -1169,11 +1312,9 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
   let roomCleared = false;
   let exitDoor = null;
 
-  // Put WASD & Left-Click floor guides in Room 1
   const controlsGuide =
     roomIndex === 0 ? addControlsFloorGuide(roomCenter, botY) : null;
 
-  // Closed door visual at top until all enemies are defeated
   const lockedDoorVisual = add([
     rect(160, 24, { radius: 4 }),
     pos(roomCenter.x, topY + rCfg.wallThick / 2 + 4),
@@ -1292,7 +1433,7 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
       const toEnemy = enemy.pos.sub(player.pos);
       const forward = toEnemy.dot(aimDir);
       const side = Math.abs(toEnemy.dot(perpDir));
-      const enemyRad = enemy.radius ?? eCfg.radius;
+      const enemyRad = enemy.hitRadius ?? eCfg.radius;
 
       const inReach = Math.abs(forward - w.offset) <= w.reach / 2 + enemyRad;
       const inWidth = side <= w.width / 2 + enemyRad;
@@ -1372,7 +1513,7 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
         "enemy",
         {
           archetype,
-          radius: enemyRad,
+          hitRadius: enemyRad,
           knockback: vec2(0),
           speed: (eCfg.speed + roomIndex * 12) * (archetype.speedMult ?? 1),
         },
@@ -1488,7 +1629,7 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
     const diff = player.pos.sub(enemy.pos);
     const distSq = diff.slen();
     const chase = distSq > 0 ? diff.unit().scale(enemy.speed) : vec2(0);
-    const contactDist = (enemy.radius ?? eCfg.radius) + pCfg.radius;
+    const contactDist = (enemy.hitRadius ?? eCfg.radius) + pCfg.radius;
 
     enemy.move(kb.slen() > 10000 ? kb : chase.add(kb));
     enemy.knockback = kb.lerp(vec2(0), 8 * dt());
@@ -1531,7 +1672,7 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
         }
 
         for (const enemy of enemies) {
-          const hitDist = (enemy.radius ?? eCfg.radius) + bullet.halfLen;
+          const hitDist = (enemy.hitRadius ?? eCfg.radius) + bullet.halfLen;
           if (bullet.pos.sdist(enemy.pos) <= hitDist * hitDist) {
             hitEnemy(enemy, bullet.damage, bullet.knockback, bullet.dir);
             destroy(bullet);
@@ -1738,7 +1879,7 @@ scene("ambushRoom", () => {
       anchor("center"),
       "enemy",
       {
-        radius: eCfg.radius * enemyScale,
+        hitRadius: eCfg.radius * enemyScale,
         speed: eCfg.ambushSpeed,
       },
     ]);
@@ -1776,7 +1917,7 @@ scene("ambushRoom", () => {
     if (caught) return;
     const diff = player.pos.sub(enemy.pos);
     const distSq = diff.slen();
-    const contactDist = (enemy.radius ?? eCfg.radius) + pCfg.radius;
+    const contactDist = (enemy.hitRadius ?? eCfg.radius) + pCfg.radius;
 
     if (distSq > 0) {
       enemy.move(diff.unit().scale(enemy.speed));
@@ -1915,7 +2056,6 @@ scene(
       setArenaCamScale,
     } = createRoomArena();
 
-    // Snapshot sword state at room start so Retry resets mid-room progress cleanly
     const stageStartSwordState = cloneSwordState(swordState);
 
     const isFinalSwordRoom = roomIndex === SWORD_ROOM_WAVES.length - 1;
@@ -2069,7 +2209,7 @@ scene(
           "enemy",
           {
             archetype,
-            radius: eCfg.radius * enemyScale,
+            hitRadius: eCfg.radius * enemyScale,
             knockback: vec2(0),
             speed: baseWaveSpeed * (archetype.speedMult ?? 1),
           },
@@ -2142,7 +2282,6 @@ scene(
       wait(0.25, () => {
         if (roomCleared || get("enemy").length > 0) return;
 
-        // Last room before the boss spawns more enemies twice instead of unlocking
         if (
           isFinalSwordRoom &&
           extraWavesSpawned < FINAL_SWORD_ROOM_EXTRA_WAVES.length
@@ -2193,7 +2332,7 @@ scene(
       const diff = player.pos.sub(enemy.pos);
       const distSq = diff.slen();
       const chase = distSq > 0 ? diff.unit().scale(enemy.speed) : vec2(0);
-      const contactDist = (enemy.radius ?? eCfg.radius) + pCfg.radius;
+      const contactDist = (enemy.hitRadius ?? eCfg.radius) + pCfg.radius;
 
       enemy.move(kb.slen() > 10000 ? kb : chase.add(kb));
       enemy.knockback = kb.lerp(vec2(0), 8 * dt());
@@ -2235,16 +2374,26 @@ scene(
 );
 
 // ==========================================
-// ACT 5: BOSS ROOM (GIANT STATIONARY BEAN -> 1-HIT GG)
+// ACT 5: BOSS ROOM (GIANT STATIONARY BEAN -> OPENS EXIT OUTSIDE)
 // ==========================================
 scene("bossRoom", ({ swordState = createInitialSwordState() } = {}) => {
-  const { player: pCfg } = CONFIG;
+  const { room: rCfg, player: pCfg } = CONFIG;
   const zoomOut = Math.min(0.28, swordState.kills * 0.002);
-  const { roomCenter, botY, getClampedCamPos } = createRoomArena(
+  const { roomCenter, topY, botY, getClampedCamPos } = createRoomArena(
     CONFIG.camScale - zoomOut,
   );
 
   let bossDefeated = false;
+  let exitDoor = null;
+
+  const lockedDoorVisual = add([
+    rect(160, 24, { radius: 4 }),
+    pos(roomCenter.x, topY + rCfg.wallThick / 2 + 4),
+    anchor("center"),
+    color(95, 75, 60),
+    outline(3, BLACK),
+    z(-4),
+  ]);
 
   add([
     text("FINAL BOSS", { size: 30 }),
@@ -2279,7 +2428,7 @@ scene("bossRoom", ({ swordState = createInitialSwordState() } = {}) => {
     z(-1),
     "enemy",
     {
-      radius: 115,
+      hitRadius: 115,
     },
   ]);
 
@@ -2315,16 +2464,26 @@ scene("bossRoom", ({ swordState = createInitialSwordState() } = {}) => {
   onKeyPress("escape", () => go("menu"));
 
   onMousePress("left", () => {
-    if (bossDefeated) return;
-
     sword.swing(getAimDir(), (enemy) => {
       if (bossDefeated || enemy !== boss) return;
       bossDefeated = true;
 
       const bossPos = boss.pos.clone();
-      shake(12);
+      shake(8);
       destroy(bossLabel);
       destroy(boss);
+
+      // Absorb The Big Bean onto the blade and unlock the exit door outside!
+      sword.absorbCustomChunk(
+        bossPos,
+        {
+          name: "THE BIG BEAN",
+          sprite: "bean",
+          tint: [185, 45, 55],
+          scale: 1.5,
+        },
+        24,
+      );
 
       add([
         text("ONE-SHOTTED!", { size: 54 }),
@@ -2335,11 +2494,29 @@ scene("bossRoom", ({ swordState = createInitialSwordState() } = {}) => {
         z(40),
       ]);
 
-      wait(0.75, () => {
-        fadeToBlack(0.85, () => {
-          go("gg", { swordState });
-        });
-      });
+      destroy(lockedDoorVisual);
+      exitDoor = createTopDoorway(
+        roomCenter,
+        topY,
+        rCfg.wallThick,
+        "OUTSIDE ^",
+        () => {
+          go("outsideDungeon", { swordState });
+        },
+      );
+
+      spawnDoorArrow(player, exitDoor.doorPos);
+
+      const clearNotice = add([
+        text("Exit to Outside Unlocked!", { size: 28 }),
+        color(40, 140, 70),
+        pos(width() / 2, 76),
+        anchor("center"),
+        fixed(),
+        z(60),
+        wiggle(0.8),
+      ]);
+      wait(2.0, () => destroy(clearNotice));
     });
   });
 
@@ -2350,7 +2527,158 @@ scene("bossRoom", ({ swordState = createInitialSwordState() } = {}) => {
       getCamPos().lerp(getClampedCamPos(player.pos), CONFIG.camSpeed * dt()),
     );
 
-    if (bossDefeated) return;
+    const dir = vec2(0, 0);
+    if (isKeyDown("w")) dir.y -= 1;
+    if (isKeyDown("a")) dir.x -= 1;
+    if (isKeyDown("s")) dir.y += 1;
+    if (isKeyDown("d")) dir.x += 1;
+
+    if (dir.slen() > 0) {
+      player.move(dir.unit().scale(pCfg.speed));
+    }
+
+    if (exitDoor) {
+      exitDoor.checkEnter(player.pos, pCfg.radius);
+    }
+  });
+});
+
+// ==========================================
+// ACT 6: OUTSIDE THE DUNGEON (SWIPE THE WHOLE DUNGEON)
+// ==========================================
+scene("outsideDungeon", ({ swordState = createInitialSwordState() } = {}) => {
+  const { player: pCfg } = CONFIG;
+  setCamScale(0.75);
+
+  // Daylight outdoor grass field
+  add([
+    rect(4000, 4000),
+    pos(center()),
+    anchor("center"),
+    color(208, 228, 192),
+    z(-20),
+  ]);
+
+  // Sketchbook grass tufts
+  for (let i = 0; i < 40; i++) {
+    add([
+      rect(rand(18, 36), rand(8, 14), { radius: 4 }),
+      pos(center().x + rand(-900, 900), center().y + rand(-600, 600)),
+      anchor("center"),
+      color(184, 210, 168),
+      z(-15),
+    ]);
+  }
+
+  let dungeonSwiped = false;
+
+  // The whole dungeon as a smaller stone rect with "CLICK" prompt
+  const dungeonPos = vec2(center().x, center().y - 120);
+  const dungeonObj = add([
+    rect(150, 105, { radius: 8 }),
+    pos(dungeonPos),
+    anchor("center"),
+    color(95, 88, 82),
+    outline(4, BLACK),
+    rotate(),
+    spriteWiggle(0.4, 8),
+    z(0),
+    "enemy",
+    { hitRadius: 72 },
+  ]);
+
+  // Dungeon entrance archway detail
+  dungeonObj.add([
+    rect(34, 42, { radius: 4 }),
+    pos(0, 31),
+    anchor("center"),
+    color(35, 30, 28),
+    outline(2, BLACK),
+  ]);
+
+  const dungeonLabel = add([
+    text("THE DUNGEON", { size: 28 }),
+    color(BLACK),
+    pos(dungeonPos.x, dungeonPos.y - 82),
+    anchor("center"),
+    wiggle(0.8),
+    z(10),
+  ]);
+
+  const clickPrompt = add([
+    text("CLICK!", { size: 38 }),
+    color(210, 45, 45),
+    pos(dungeonPos.x, dungeonPos.y + 84),
+    anchor("center"),
+    wiggle(1.4),
+    z(10),
+  ]);
+
+  add([
+    text("Outside the Dungeon", { size: 28 }),
+    color(BLACK),
+    pos(width() - 24, 24),
+    anchor("topright"),
+    fixed(),
+    z(50),
+    wiggle(0.5),
+  ]);
+
+  const player = add([
+    sprite("bean"),
+    pos(center().x, center().y + 170),
+    area({ shape: new Circle(vec2(0), pCfg.radius) }),
+    anchor("center"),
+    "player",
+  ]);
+
+  setCamPos(player.pos);
+  const sword = attachEverythingSword(player, swordState);
+
+  function getAimDir() {
+    const diff = toWorld(mousePos()).sub(player.pos);
+    return diff.slen() > 0 ? diff.unit() : UP;
+  }
+
+  addPointer();
+  setCursor("none");
+
+  onKeyPress("escape", () => go("menu"));
+
+  onMousePress("left", () => {
+    sword.swing(getAimDir(), (target) => {
+      if (dungeonSwiped || target !== dungeonObj) return;
+      dungeonSwiped = true;
+
+      destroy(dungeonLabel);
+      destroy(clickPrompt);
+      destroy(dungeonObj);
+
+      sword.absorbCustomChunk(
+        dungeonPos,
+        {
+          name: "THE ENTIRE DUNGEON",
+          w: 76,
+          h: 54,
+          tint: [95, 88, 82],
+        },
+        44,
+      );
+
+      wait(0.65, () => {
+        fadeToBlack(0.95, () => {
+          compressSwordTier(swordState, 0.32, 130);
+          go("cityTier", { swordState });
+        });
+      });
+    });
+  });
+
+  onUpdate(() => {
+    sword.updateAim(getAimDir());
+    setCamPos(getCamPos().lerp(player.pos, CONFIG.camSpeed * dt()));
+
+    if (dungeonSwiped) return;
 
     const dir = vec2(0, 0);
     if (isKeyDown("w")) dir.y -= 1;
@@ -2365,52 +2693,816 @@ scene("bossRoom", ({ swordState = createInitialSwordState() } = {}) => {
 });
 
 // ==========================================
-// GG / VICTORY SCREEN
+// ACT 7: CITY & MOUNTAIN TIER (SWIPE BUILDINGS -> SWIPE WHOLE MOUNTAIN)
 // ==========================================
-scene("gg", ({ swordState = createInitialSwordState() } = {}) => {
+scene("cityTier", ({ swordState = createInitialSwordState() } = {}) => {
+  const { player: pCfg } = CONFIG;
+  setCamScale(0.8);
+
+  // Vast landscape background
+  add([
+    rect(4500, 4500),
+    pos(center()),
+    anchor("center"),
+    color(214, 226, 206),
+    z(-20),
+  ]);
+
+  let mountainAbsorbed = false;
+  let buildingsRemaining = 0;
+
+  const taskBanner = add([
+    text("CITY SIZE! Swipe all the Buildings!", { size: 30 }),
+    color(BLACK),
+    pos(24, 24),
+    fixed(),
+    z(50),
+    wiggle(0.7),
+  ]);
+
+  add([
+    text("City & Mountain", { size: 28 }),
+    color(BLACK),
+    pos(width() - 24, 24),
+    anchor("topright"),
+    fixed(),
+    z(50),
+    wiggle(0.5),
+  ]);
+
+  // Spawn city buildings scattered across the city plain
+  const buildingSpots = [
+    vec2(-320, 60),
+    vec2(-210, -40),
+    vec2(-110, 80),
+    vec2(120, 75),
+    vec2(230, -30),
+    vec2(340, 65),
+    vec2(-260, -140),
+    vec2(260, -130),
+    vec2(-60, -60),
+    vec2(75, -50),
+  ];
+
+  const buildingColors = [
+    [155, 165, 178],
+    [175, 168, 158],
+    [135, 148, 165],
+    [188, 178, 162],
+  ];
+
+  for (const offset of buildingSpots) {
+    const bw = rand(44, 68);
+    const bh = rand(64, 115);
+    const bCol = choose(buildingColors);
+    buildingsRemaining += 1;
+
+    const bld = add([
+      rect(bw, bh, { radius: 4 }),
+      pos(center().add(offset)),
+      anchor("center"),
+      color(...bCol),
+      outline(3, BLACK),
+      rotate(),
+      spriteWiggle(0.4, 8),
+      z(-1),
+      "enemy",
+      "building",
+      {
+        hitRadius: Math.max(bw, bh) * 0.52,
+        bData: { name: "Skyscraper", w: bw * 0.62, h: bh * 0.62, tint: bCol },
+      },
+    ]);
+
+    // Window dots
+    bld.add([
+      rect(bw * 0.55, bh * 0.65, { radius: 2 }),
+      anchor("center"),
+      color(245, 232, 165),
+      opacity(0.65),
+    ]);
+  }
+
+  // Whole Mountain looming at the top of the city
+  const mountainPos = vec2(center().x, center().y - 310);
+  const mountain = add([
+    polygon([vec2(-175, 110), vec2(0, -125), vec2(175, 110)]),
+    pos(mountainPos),
+    anchor("center"),
+    color(122, 114, 108),
+    outline(4, BLACK),
+    rotate(),
+    spriteWiggle(0.3, 6),
+    z(-2),
+    "enemy",
+    "mountain",
+    {
+      hitRadius: 135,
+    },
+  ]);
+
+  // Snow cap on the mountain
+  mountain.add([
+    polygon([vec2(-52, -55), vec2(0, -125), vec2(52, -55)]),
+    color(248, 248, 252),
+    outline(2, BLACK),
+  ]);
+
+  const mountainLabel = add([
+    text("THE MOUNTAIN (Clear buildings first)", { size: 24 }),
+    color(75, 68, 62),
+    pos(mountainPos.x, mountainPos.y - 150),
+    anchor("center"),
+    wiggle(0.6),
+    z(10),
+  ]);
+
+  const player = add([
+    sprite("bean"),
+    scale(1.35),
+    pos(center().x, center().y + 240),
+    anchor("center"),
+    "player",
+  ]);
+
+  setCamPos(player.pos);
+  const sword = attachEverythingSword(player, swordState, {
+    hiltScale: 1.25,
+  });
+
+  function getAimDir() {
+    const diff = toWorld(mousePos()).sub(player.pos);
+    return diff.slen() > 0 ? diff.unit() : UP;
+  }
+
+  addPointer();
+  setCursor("none");
+
+  onKeyPress("escape", () => go("menu"));
+
+  onMousePress("left", () => {
+    sword.swing(getAimDir(), (target) => {
+      if (target.is("building")) {
+        const bPos = target.pos.clone();
+        const bData = target.bData;
+        destroy(target);
+        buildingsRemaining -= 1;
+
+        sword.absorbCustomChunk(bPos, bData, 14);
+
+        if (buildingsRemaining <= 0) {
+          taskBanner.text = "Now Swipe THE WHOLE MOUNTAIN!";
+          taskBanner.color = rgb(195, 45, 45);
+          mountainLabel.text = "THE MOUNTAIN — CLICK TO SWIPE!";
+          mountainLabel.color = rgb(200, 40, 40);
+          shake(5);
+        }
+      } else if (
+        target === mountain &&
+        buildingsRemaining <= 0 &&
+        !mountainAbsorbed
+      ) {
+        mountainAbsorbed = true;
+        destroy(mountainLabel);
+        destroy(mountain);
+
+        sword.absorbCustomChunk(
+          mountainPos,
+          {
+            name: "THE ENTIRE MOUNTAIN",
+            shape: "triangle",
+            w: 110,
+            h: 85,
+            tint: [122, 114, 108],
+          },
+          56,
+        );
+
+        wait(0.7, () => {
+          fadeToBlack(0.95, () => {
+            compressSwordTier(swordState, 0.32, 135);
+            go("planetaryTier", { swordState });
+          });
+        });
+      }
+    });
+  });
+
+  onUpdate(() => {
+    sword.updateAim(getAimDir());
+    setCamPos(getCamPos().lerp(player.pos, CONFIG.camSpeed * dt()));
+
+    if (mountainAbsorbed) return;
+
+    const dir = vec2(0, 0);
+    if (isKeyDown("w")) dir.y -= 1;
+    if (isKeyDown("a")) dir.x -= 1;
+    if (isKeyDown("s")) dir.y += 1;
+    if (isKeyDown("d")) dir.x += 1;
+
+    if (dir.slen() > 0) {
+      player.move(dir.unit().scale(pCfg.speed * 1.25));
+    }
+  });
+});
+
+// ==========================================
+// ACT 8: PLANETARY TIER (ON SIDE OF EARTH -> SWIPE MOON -> EARTH -> SUN)
+// ==========================================
+scene("planetaryTier", ({ swordState = createInitialSwordState() } = {}) => {
+  setCamScale(1);
+  setCamPos(center());
+
+  // Deep orbital space background
+  add([
+    rect(width(), height()),
+    pos(center()),
+    anchor("center"),
+    color(16, 18, 30),
+    z(-20),
+  ]);
+
+  for (let i = 0; i < 65; i++) {
+    add([
+      circle(rand(1.2, 2.8)),
+      pos(rand(20, width() - 20), rand(20, height() - 20)),
+      color(245, 245, 255),
+      opacity(rand(0.4, 0.95)),
+      z(-15),
+    ]);
+  }
+
+  let step = 0; // 0 = swipe Moon, 1 = swipe Earth, 2 = swipe Sun
+
+  const taskBanner = add([
+    text("1. The Moon is within reach — SWIPE IT!", { size: 30 }),
+    color(245, 245, 250),
+    pos(24, 24),
+    fixed(),
+    z(50),
+    wiggle(0.6),
+  ]);
+
+  // Large circle on the left side representing Earth
+  const earthPos = vec2(215, height() / 2 + 40);
+  const earth = add([
+    circle(175),
+    pos(earthPos),
+    anchor("center"),
+    color(58, 130, 215),
+    outline(4, rgb(220, 235, 255)),
+    rotate(),
+    spriteWiggle(0.25, 6),
+    z(-2),
+    "enemy",
+    { hitRadius: 175 },
+  ]);
+
+  // Simple continent placeholder patches on Earth
+  earth.add([circle(52), pos(-48, -35), color(76, 175, 92)]);
+  earth.add([circle(44), pos(38, 42), color(76, 175, 92)]);
+
+  const earthLabel = add([
+    text("EARTH", { size: 28 }),
+    color(170, 215, 255),
+    pos(earthPos.x, earthPos.y + 205),
+    anchor("center"),
+    wiggle(0.6),
+    z(10),
+  ]);
+
+  // The Moon hovering within reach
+  const moonPos = vec2(650, height() / 2 - 90);
+  const moon = add([
+    circle(56),
+    pos(moonPos),
+    anchor("center"),
+    color(214, 214, 222),
+    outline(4, WHITE),
+    rotate(),
+    spriteWiggle(0.6, 8),
+    z(0),
+    "enemy",
+    { hitRadius: 62 },
+  ]);
+  moon.add([circle(12), pos(-16, -12), color(175, 175, 185)]);
+  moon.add([circle(9), pos(18, 14), color(175, 175, 185)]);
+
+  const moonLabel = add([
+    text("THE MOON (CLICK)", { size: 26 }),
+    color(245, 235, 150),
+    pos(moonPos.x, moonPos.y - 82),
+    anchor("center"),
+    wiggle(0.9),
+    z(10),
+  ]);
+
+  // The Sun waiting on the right side
+  const sunPos = vec2(1075, height() / 2 - 20);
+  const sun = add([
+    circle(135),
+    pos(sunPos),
+    anchor("center"),
+    color(255, 185, 45),
+    outline(5, rgb(255, 240, 160)),
+    rotate(),
+    spriteWiggle(0.5, 8),
+    z(-1),
+    "enemy",
+    { hitRadius: 140 },
+  ]);
+  sun.add([circle(102), anchor("center"), color(255, 225, 95)]);
+
+  const sunLabel = add([
+    text("THE SUN", { size: 28 }),
+    color(255, 215, 110),
+    pos(sunPos.x, sunPos.y - 165),
+    anchor("center"),
+    wiggle(0.7),
+    z(10),
+  ]);
+
+  // Player standing on the right edge of Earth!
+  const player = add([
+    sprite("bean"),
+    scale(1.15),
+    pos(earthPos.x + 178, height() / 2 - 10),
+    anchor("center"),
+    z(5),
+    "player",
+  ]);
+
+  const sword = attachEverythingSword(player, swordState, {
+    hiltScale: 1.1,
+  });
+
+  function getAimDir() {
+    const diff = toWorld(mousePos()).sub(player.pos);
+    return diff.slen() > 0 ? diff.unit() : RIGHT;
+  }
+
+  addPointer();
+  setCursor("none");
+
+  onKeyPress("escape", () => go("menu"));
+
+  onMousePress("left", () => {
+    const aimDir = getAimDir();
+    const reachForStep = step === 0 ? 340 : step === 1 ? 480 : 720;
+
+    sword.swing(
+      aimDir,
+      (target) => {
+        if (step === 0 && target === moon) {
+          step = 1;
+          destroy(moonLabel);
+          destroy(moon);
+
+          sword.absorbCustomChunk(
+            moonPos,
+            {
+              name: "THE MOON",
+              shape: "circle",
+              circleR: 34,
+              tint: [214, 214, 222],
+              outlineColor: [255, 255, 255],
+            },
+            54,
+          );
+
+          taskBanner.text = "2. You're bigger than EARTH — SWIPE EARTH!";
+          taskBanner.color = rgb(135, 225, 255);
+          earthLabel.text = "EARTH (CLICK TO SWIPE!)";
+          earthLabel.color = rgb(255, 235, 130);
+        } else if (step === 1 && target === earth) {
+          step = 2;
+          destroy(earthLabel);
+          destroy(earth);
+
+          sword.absorbCustomChunk(
+            earthPos,
+            {
+              name: "EARTH",
+              shape: "circle",
+              circleR: 68,
+              tint: [58, 130, 215],
+              outlineColor: [220, 235, 255],
+            },
+            82,
+          );
+
+          taskBanner.text = "3. Now SWIPE THE SUN!";
+          taskBanner.color = rgb(255, 215, 95);
+          sunLabel.text = "THE SUN (CLICK TO SWIPE!)";
+          sunLabel.color = rgb(255, 110, 80);
+        } else if (step === 2 && target === sun) {
+          step = 3;
+          destroy(sunLabel);
+          destroy(sun);
+
+          sword.absorbCustomChunk(
+            sunPos,
+            {
+              name: "THE SUN",
+              shape: "circle",
+              circleR: 92,
+              tint: [255, 185, 45],
+              outlineColor: [255, 245, 180],
+            },
+            95,
+          );
+
+          taskBanner.text = "STELLAR MASS ABSORBED!";
+          wait(0.75, () => {
+            fadeToBlack(0.95, () => {
+              compressSwordTier(swordState, 0.3, 140);
+              go("cosmicTier", { swordState });
+            });
+          });
+        }
+      },
+      { reachOverride: reachForStep, widthOverride: 240 },
+    );
+  });
+
+  onUpdate(() => {
+    sword.updateAim(getAimDir());
+  });
+});
+
+// ==========================================
+// ACT 9: COSMIC TIER (SWIPE MILKY WAY -> GALAXY CLUSTER)
+// ==========================================
+scene("cosmicTier", ({ swordState = createInitialSwordState() } = {}) => {
+  setCamScale(1);
+  setCamPos(center());
+
+  add([
+    rect(width(), height()),
+    pos(center()),
+    anchor("center"),
+    color(8, 8, 16),
+    z(-20),
+  ]);
+
+  for (let i = 0; i < 80; i++) {
+    add([
+      circle(rand(1, 2.5)),
+      pos(rand(20, width() - 20), rand(20, height() - 20)),
+      color(220, 215, 255),
+      opacity(rand(0.3, 0.9)),
+      z(-15),
+    ]);
+  }
+
+  let step = 0; // 0 = Milky Way, 1 = Galaxy Cluster
+
+  const taskBanner = add([
+    text("SWIPE THE MILKY WAY!", { size: 32 }),
+    color(220, 200, 255),
+    pos(24, 24),
+    fixed(),
+    z(50),
+    wiggle(0.7),
+  ]);
+
+  // Milky Way galaxy placeholder
+  const milkyPos = vec2(620, height() / 2 - 40);
+  const milkyWay = add([
+    rect(210, 68, { radius: 34 }),
+    pos(milkyPos),
+    anchor("center"),
+    rotate(-24),
+    color(175, 145, 245),
+    outline(4, rgb(240, 230, 255)),
+    spriteWiggle(0.6, 8),
+    z(0),
+    "enemy",
+    { hitRadius: 110 },
+  ]);
+  milkyWay.add([circle(26), anchor("center"), color(255, 245, 210)]);
+
+  const milkyLabel = add([
+    text("THE MILKY WAY (CLICK)", { size: 26 }),
+    color(235, 220, 255),
+    pos(milkyPos.x, milkyPos.y - 82),
+    anchor("center"),
+    wiggle(0.9),
+    z(10),
+  ]);
+
+  // Galaxy Cluster waiting on the right
+  const clusterPos = vec2(990, height() / 2 + 10);
+  const cluster = add([
+    circle(135),
+    pos(clusterPos),
+    anchor("center"),
+    color(95, 75, 165),
+    outline(4, rgb(200, 180, 255)),
+    rotate(),
+    spriteWiggle(0.5, 8),
+    z(-1),
+    "enemy",
+    { hitRadius: 135 },
+  ]);
+  for (const gOff of [
+    vec2(-55, -40),
+    vec2(50, -35),
+    vec2(-40, 50),
+    vec2(55, 45),
+    vec2(0, 0),
+  ]) {
+    cluster.add([
+      rect(52, 18, { radius: 9 }),
+      pos(gOff),
+      anchor("center"),
+      rotate(rand(-45, 45)),
+      color(235, 210, 255),
+      outline(2, WHITE),
+    ]);
+  }
+
+  const clusterLabel = add([
+    text("GALAXY CLUSTER", { size: 26 }),
+    color(190, 175, 235),
+    pos(clusterPos.x, clusterPos.y - 160),
+    anchor("center"),
+    wiggle(0.7),
+    z(10),
+  ]);
+
+  const player = add([
+    sprite("bean"),
+    scale(1.2),
+    pos(230, height() / 2 + 60),
+    anchor("center"),
+    z(5),
+    "player",
+  ]);
+
+  const sword = attachEverythingSword(player, swordState, {
+    hiltScale: 1.15,
+  });
+
+  function getAimDir() {
+    const diff = toWorld(mousePos()).sub(player.pos);
+    return diff.slen() > 0 ? diff.unit() : RIGHT;
+  }
+
+  addPointer();
+  setCursor("none");
+
+  onKeyPress("escape", () => go("menu"));
+
+  onMousePress("left", () => {
+    const reachForStep = step === 0 ? 520 : 880;
+    sword.swing(
+      getAimDir(),
+      (target) => {
+        if (step === 0 && target === milkyWay) {
+          step = 1;
+          destroy(milkyLabel);
+          destroy(milkyWay);
+
+          sword.absorbCustomChunk(
+            milkyPos,
+            {
+              name: "THE MILKY WAY",
+              w: 115,
+              h: 36,
+              tint: [175, 145, 245],
+              outlineColor: [255, 255, 255],
+            },
+            68,
+          );
+
+          taskBanner.text = "NOW SWIPE THE GALAXY CLUSTER!";
+          taskBanner.color = rgb(255, 225, 150);
+          clusterLabel.text = "GALAXY CLUSTER (CLICK!)";
+          clusterLabel.color = rgb(255, 230, 140);
+        } else if (step === 1 && target === cluster) {
+          step = 2;
+          destroy(clusterLabel);
+          destroy(cluster);
+
+          sword.absorbCustomChunk(
+            clusterPos,
+            {
+              name: "GALAXY CLUSTER",
+              shape: "circle",
+              circleR: 78,
+              tint: [120, 95, 195],
+              outlineColor: [240, 230, 255],
+            },
+            85,
+          );
+
+          wait(0.75, () => {
+            fadeToBlack(0.95, () => {
+              compressSwordTier(swordState, 0.3, 145);
+              go("universeTier", { swordState });
+            });
+          });
+        }
+      },
+      { reachOverride: reachForStep, widthOverride: 280 },
+    );
+  });
+
+  onUpdate(() => {
+    sword.updateAim(getAimDir());
+  });
+});
+
+// ==========================================
+// ACT 10: THE UNIVERSE TIER (FINAL SWIPE OF EVERYTHING)
+// ==========================================
+scene("universeTier", ({ swordState = createInitialSwordState() } = {}) => {
+  setCamScale(1);
+  setCamPos(center());
+
+  add([
+    rect(width(), height()),
+    pos(center()),
+    anchor("center"),
+    color(4, 4, 8),
+    z(-20),
+  ]);
+
+  let universeSwiped = false;
+
+  const taskBanner = add([
+    text("SWIPE THE UNIVERSE!", { size: 36 }),
+    color(255, 245, 210),
+    pos(28, 26),
+    fixed(),
+    z(50),
+    wiggle(0.9),
+  ]);
+
+  // The Universe itself
+  const universePos = vec2(840, height() / 2);
+  const universe = add([
+    circle(220),
+    pos(universePos),
+    anchor("center"),
+    color(38, 28, 78),
+    outline(6, rgb(255, 245, 215)),
+    rotate(),
+    spriteWiggle(0.4, 8),
+    z(0),
+    "enemy",
+    { hitRadius: 220 },
+  ]);
+
+  for (let i = 0; i < 28; i++) {
+    const ang = rand(0, 360);
+    const distFromCore = rand(18, 185);
+    universe.add([
+      circle(rand(4, 14)),
+      pos(Vec2.fromAngle(ang).scale(distFromCore)),
+      color(
+        ...choose([
+          [255, 220, 140],
+          [185, 155, 255],
+          [140, 220, 255],
+          [255, 255, 255],
+        ]),
+      ),
+    ]);
+  }
+
+  const universeLabel = add([
+    text("THE UNIVERSE (CLICK)", { size: 30 }),
+    color(255, 235, 165),
+    pos(universePos.x, universePos.y - 250),
+    anchor("center"),
+    wiggle(1.0),
+    z(10),
+  ]);
+
+  const player = add([
+    sprite("bean"),
+    scale(1.25),
+    pos(240, height() / 2 + 40),
+    anchor("center"),
+    z(5),
+    "player",
+  ]);
+
+  const sword = attachEverythingSword(player, swordState, {
+    hiltScale: 1.2,
+  });
+
+  function getAimDir() {
+    const diff = toWorld(mousePos()).sub(player.pos);
+    return diff.slen() > 0 ? diff.unit() : RIGHT;
+  }
+
+  addPointer();
+  setCursor("none");
+
+  onKeyPress("escape", () => go("menu"));
+
+  onMousePress("left", () => {
+    if (universeSwiped) return;
+    sword.swing(
+      getAimDir(),
+      (target) => {
+        if (universeSwiped || target !== universe) return;
+        universeSwiped = true;
+
+        destroy(universeLabel);
+        destroy(universe);
+        destroy(taskBanner);
+
+        sword.absorbCustomChunk(
+          universePos,
+          {
+            name: "THE ENTIRE UNIVERSE",
+            shape: "circle",
+            circleR: 105,
+            tint: [48, 36, 96],
+            outlineColor: [255, 245, 215],
+          },
+          95,
+        );
+
+        wait(0.85, () => {
+          fadeToBlack(1.0, () => {
+            go("onlyOneEnding", { swordState });
+          });
+        });
+      },
+      { reachOverride: 880, widthOverride: 360 },
+    );
+  });
+
+  onUpdate(() => {
+    sword.updateAim(getAimDir());
+  });
+});
+
+// ==========================================
+// FINALE: THE ONLY ONE — THE EVERYTHING SWORD
+// ==========================================
+scene("onlyOneEnding", ({ swordState = createInitialSwordState() } = {}) => {
   setCursor("none");
   setCamScale(1);
   setCamPos(center());
 
-  const st = swordState.getStats();
-
   add([
-    text("GG!", { size: 96 }),
-    color(40, 140, 70),
-    pos(width() / 2, height() / 2 - 135),
+    rect(width(), height()),
+    pos(center()),
     anchor("center"),
-    wiggle(1.8),
+    color(244, 238, 224),
+    z(-20),
   ]);
 
+  // Center showcase anchor holding The Everything Sword upright/angled in the middle
+  const showcasePivot = add([
+    pos(width() / 2 - 145, height() / 2 - 45),
+    rotate(-18),
+    scale(0.92),
+    z(10),
+    {
+      update() {
+        this.angle = -18 + Math.sin(time() * 1.8) * 3.5;
+      },
+    },
+  ]);
+
+  attachEverythingSword(showcasePivot, swordState, {
+    hiltScale: 1.25,
+    anchorOffset: vec2(0, 0),
+  });
+
   add([
-    text("You defeated the Big Bean with THE EVERYTHING SWORD!", {
-      size: 30,
-    }),
+    text("THE ONLY ONE", { size: 68 }),
     color(BLACK),
-    pos(width() / 2, height() / 2 - 45),
+    pos(width() / 2, height() / 2 + 125),
     anchor("center"),
-    wiggle(0.8),
+    wiggle(1.0),
+    z(30),
   ]);
 
   add([
-    text(
-      `Total Kills Absorbed: ${swordState.kills}   |   Final Length: ${Math.round(st.length)}   |   Damage: ${st.damage.toFixed(1)}`,
-      { size: 24 },
-    ),
-    color(80, 70, 60),
-    pos(width() / 2, height() / 2 + 12),
+    text("THE EVERYTHING SWORD", { size: 42 }),
+    color(165, 115, 35),
+    pos(width() / 2, height() / 2 + 188),
     anchor("center"),
-    wiggle(0.5),
+    wiggle(0.7),
+    z(30),
   ]);
 
   makeButton({
     label: "Play Again",
-    textSize: 30,
-    w: 230,
-    h: 72,
-    position: vec2(width() / 2, height() / 2 + 95),
-    baseColor: rgb(165, 240, 180),
-    hoverColor: rgb(130, 225, 150),
+    textSize: 24,
+    w: 190,
+    h: 54,
+    position: vec2(width() / 2, height() / 2 + 265),
+    baseColor: rgb(250, 245, 235),
+    hoverColor: rgb(225, 242, 220),
     onClick: () => go("menu"),
   });
 
