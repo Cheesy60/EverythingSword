@@ -204,16 +204,67 @@ const CONFIG = {
   },
   enemy: {
     speed: 110,
-    ambushSpeed: 280, // Slightly faster than player (255) so you can't run forever
+    ambushSpeed: 280,
     baseHp: 8,
     radius: 24,
     contactDamage: 15,
   },
+  everythingSword: {
+    baseLength: 130,
+    baseWidth: 34,
+    baseSwingWidth: 105,
+    baseDamage: 10,
+    baseKnockback: 5,
+    firerate: 2.3,
+    lengthPerKill: 18,
+    widthPerKill: 3.5,
+    swingWidthPerKill: 8,
+    damagePerKill: 2.5,
+  },
 };
 
-// Shared room builder for dungeon, pedestal, and ambush rooms
-function createRoomArena() {
-  const { room: rCfg, camScale } = CONFIG;
+// ==========================================
+// SWORD ABSORPTION ASSET POOL
+// Swap or add your custom sprites here later:
+// e.g. { name: "Goblin Club", sprite: "goblin_club", scale: 0.85 }
+// Any entry with `sprite: null` renders a sketchbook placeholder shape.
+// ==========================================
+const SWORD_CHUNK_POOL = [
+  { name: "Enemy Blob", sprite: "bean", tint: [220, 60, 60], scale: 0.72 },
+  { name: "Throwing Knife", sprite: null, w: 30, h: 8, tint: [85, 95, 105] },
+  { name: "Steel Dagger", sprite: null, w: 36, h: 11, tint: [145, 150, 160] },
+  { name: "Flintlock Pistol", sprite: null, w: 32, h: 14, tint: [50, 50, 55] },
+  { name: "Dungeon Brick", sprite: null, w: 28, h: 20, tint: [170, 155, 140] },
+  { name: "Gold Goblet", sprite: null, w: 20, h: 26, tint: [235, 195, 70] },
+  { name: "Wooden Shield", sprite: null, w: 30, h: 30, tint: [150, 100, 65] },
+  { name: "Monster Bone", sprite: null, w: 38, h: 10, tint: [245, 240, 228] },
+];
+
+function createInitialSwordState() {
+  const sCfg = CONFIG.everythingSword;
+  return {
+    kills: 0,
+    // Start with the 3 weapons the hilt ate in your bag
+    chunks: [
+      { ...SWORD_CHUNK_POOL[1], dist: 34, sideOffset: -12, angle: -25 },
+      { ...SWORD_CHUNK_POOL[2], dist: 72, sideOffset: 10, angle: 18 },
+      { ...SWORD_CHUNK_POOL[3], dist: 108, sideOffset: -6, angle: -12 },
+    ],
+    getStats() {
+      return {
+        length: sCfg.baseLength + this.kills * sCfg.lengthPerKill,
+        bladeWidth: sCfg.baseWidth + this.kills * sCfg.widthPerKill,
+        swingWidth: sCfg.baseSwingWidth + this.kills * sCfg.swingWidthPerKill,
+        damage: sCfg.baseDamage + this.kills * sCfg.damagePerKill,
+        knockback: Math.min(10, sCfg.baseKnockback + this.kills * 0.25),
+      };
+    },
+  };
+}
+
+// Shared room builder for dungeon, pedestal, ambush, and Everything Sword rooms
+function createRoomArena(customCamScale = CONFIG.camScale) {
+  const { room: rCfg } = CONFIG;
   const roomCenter = center();
   const halfW = rCfg.w / 2;
   const halfH = rCfg.h / 2;
@@ -222,9 +273,9 @@ function createRoomArena() {
   const topY = roomCenter.y - halfH;
   const botY = roomCenter.y + halfH;
 
-  setCamScale(camScale);
+  let activeCamScale = customCamScale;
+  setCamScale(activeCamScale);
 
-  // Floor
   add([
     rect(rCfg.w, rCfg.h, { radius: 8 }),
     pos(roomCenter),
@@ -234,7 +285,6 @@ function createRoomArena() {
     z(-10),
   ]);
 
-  // Subtle floor stones
   for (let i = 0; i < 24; i++) {
     add([
       rect(rand(36, 76), rand(22, 44), { radius: 4 }),
@@ -264,9 +314,14 @@ function createRoomArena() {
   addWall(leftX, roomCenter.y, rCfg.wallThick, rCfg.h);
   addWall(rightX, roomCenter.y, rCfg.wallThick, rCfg.h);
 
+  function setArenaCamScale(newScale) {
+    activeCamScale = newScale;
+    setCamScale(activeCamScale);
+  }
+
   function getClampedCamPos(targetPos) {
-    const viewHalfW = width() / (2 * camScale);
-    const viewHalfH = height() / (2 * camScale);
+    const viewHalfW = width() / (2 * activeCamScale);
+    const viewHalfH = height() / (2 * activeCamScale);
     const outerPad = rCfg.wallThick / 2;
 
     const minX = leftX - outerPad + viewHalfW;
@@ -280,7 +335,15 @@ function createRoomArena() {
     );
   }
 
-  return { roomCenter, leftX, rightX, topY, botY, getClampedCamPos };
+  return {
+    roomCenter,
+    leftX,
+    rightX,
+    topY,
+    botY,
+    getClampedCamPos,
+    setArenaCamScale,
+  };
 }
 
 // Automatic cycle: 3 Knives -> 5 Dagger Slashes -> 7 Gun Shots -> repeat
@@ -328,8 +391,11 @@ const WEAPON_CYCLE = [
   },
 ];
 
-// Enemy counts for Act 1 rooms
+// Act 1 enemy counts
 const ROOM_WAVES = [4, 7];
+
+// Act 4 Everything Sword enemy counts (scales up as your sword becomes huge)
+const SWORD_ROOM_WAVES = [8, 15, 24];
 
 scene("menu", () => {
   setCursor("none");
@@ -362,6 +428,9 @@ scene("menu", () => {
   addPointer();
 });
 
+// ==========================================
+// ACT 1: NORMAL WEAPON CYCLE ROOMS
+// ==========================================
 scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
   const { player: pCfg, enemy: eCfg } = CONFIG;
   const { roomCenter, leftX, rightX, topY, botY, getClampedCamPos } =
@@ -408,7 +477,6 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
       wiggle(0.5),
     ]);
 
-    // Holster for 0.75s, swap weapon at midpoint, then draw for 0.75s
     wait(0.75, () => {
       cycleIdx = nextIdx;
       usesLeft = currentWeapon().count;
@@ -440,7 +508,6 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
     rigRect.pos.x = w.rig.offset - w.rig.w / 2;
   }
 
-  // --- COMBAT HELPERS ---
   function getAimDir() {
     const diff = toWorld(mousePos()).sub(player.pos);
     return diff.slen() > 0 ? diff.unit() : RIGHT;
@@ -537,7 +604,6 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
     }
   }
 
-  // --- ENEMY SPAWNING & ROOM CLEAR POPUP ---
   function spawnRoomEnemies(count) {
     for (let i = 0; i < count; i++) {
       const spawnPos = vec2(
@@ -633,7 +699,6 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
     });
   }
 
-  // --- HUD ---
   const cycleText = add([
     text("", { size: 26 }),
     color(BLACK),
@@ -674,7 +739,6 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
     onClick: () => go("menu"),
   });
 
-  // --- PLAYER & HELD WEAPON RIG ---
   const player = add([
     sprite("bean"),
     pos(roomCenter.x, botY - 110),
@@ -792,7 +856,6 @@ scene("pedestalRoom", () => {
   const { roomCenter, botY, getClampedCamPos } = createRoomArena();
   let grabbed = false;
 
-  // Red pedestal in center of room
   const pedestal = add([
     rect(78, 78, { radius: 8 }),
     pos(roomCenter.x, roomCenter.y - 60),
@@ -807,7 +870,6 @@ scene("pedestalRoom", () => {
     "pedestal",
   ]);
 
-  // Tiny sword hilt sitting on the red pedestal
   const hilt = pedestal.add([
     rect(12, 34, { radius: 3 }),
     pos(0, -6),
@@ -824,7 +886,6 @@ scene("pedestalRoom", () => {
     outline(2, BLACK),
   ]);
 
-  // Floating sign above pedestal
   add([
     text('"THE ONLY WEAPON"', { size: 34 }),
     color(BLACK),
@@ -843,7 +904,7 @@ scene("pedestalRoom", () => {
     wiggle(0.5),
   ]);
 
-  const exitBtn = makeButton({
+  makeButton({
     w: 44,
     h: 44,
     position: vec2(width() - 34, 34),
@@ -954,7 +1015,6 @@ scene("ambushRoom", () => {
     onClick: () => go("menu"),
   });
 
-  // Player enters with NO weapon rig
   const player = add([
     sprite("bean"),
     pos(roomCenter.x, botY - 120),
@@ -966,7 +1026,6 @@ scene("ambushRoom", () => {
 
   setCamPos(getClampedCamPos(player.pos));
 
-  // Spawn ambush enemies slightly faster than the player so they eventually catch up
   for (let i = 0; i < 6; i++) {
     const spawnPos = vec2(
       rand(leftX + 100, rightX - 100),
@@ -994,7 +1053,6 @@ scene("ambushRoom", () => {
 
   onKeyPress("escape", () => go("menu"));
 
-  // Clicking does nothing except show confusion
   onMousePress("left", () => {
     if (caught || exitBtn.isHovering()) return;
     if (time() - lastClickAlert < 0.45) return;
@@ -1027,7 +1085,6 @@ scene("ambushRoom", () => {
       enemy.move(diff.unit().scale(enemy.speed));
     }
 
-    // One-shot on touch -> trigger fake-out death into bag cutscene
     if (distSq <= contactDistSq) {
       caught = true;
       shake(16);
@@ -1071,33 +1128,556 @@ scene("ambushRoom", () => {
 });
 
 // ==========================================
-// ACT 3 STUB: BAG CUTSCENE
+// ACT 3: BAG CUTSCENE PLACEHOLDER
 // ==========================================
 scene("bagCutscene", () => {
   setCursor("none");
+  setCamScale(1);
+  setCamPos(center());
 
   add([
-    text("ACT 3: BAG CUTSCENE STUB", { size: 42 }),
+    rect(680, 340, { radius: 10 }),
+    pos(width() / 2, height() / 2),
+    anchor("center"),
+    color(250, 245, 235),
+    outline(4, BLACK),
+    rotate(),
+    spriteWiggle(0.25, 8),
+  ]);
+
+  add([
+    text("[ CUTSCENE PLACEHOLDER ]", { size: 42 }),
     color(BLACK),
-    pos(width() / 2, height() / 2 - 60),
+    pos(width() / 2, height() / 2 - 90),
+    anchor("center"),
+    wiggle(1.1),
+  ]);
+
+  add([
+    text("The hilt ate all your weapons in the bag\nand fused into THE EVERYTHING SWORD!", {
+      size: 26,
+      align: "center",
+    }),
+    color(80, 70, 60),
+    pos(width() / 2, height() / 2 - 15),
+    anchor("center"),
+    wiggle(0.5),
+  ]);
+
+  makeButton({
+    label: "Wield Everything Sword ->",
+    textSize: 26,
+    w: 330,
+    h: 70,
+    position: vec2(width() / 2, height() / 2 + 85),
+    baseColor: rgb(245, 215, 115),
+    hoverColor: rgb(255, 230, 145),
+    onClick: () =>
+      go("everythingSword", {
+        roomIndex: 0,
+        hp: CONFIG.player.maxHp,
+        swordState: createInitialSwordState(),
+      }),
+  });
+
+  addPointer();
+});
+
+// ==========================================
+// ACT 4: THE EVERYTHING SWORD (GROWS ON EVERY KILL)
+// ==========================================
+scene(
+  "everythingSword",
+  ({
+    roomIndex = 0,
+    hp = CONFIG.player.maxHp,
+    swordState = createInitialSwordState(),
+  } = {}) => {
+    const { player: pCfg, enemy: eCfg, everythingSword: sCfg } = CONFIG;
+    const {
+      roomCenter,
+      leftX,
+      rightX,
+      topY,
+      botY,
+      getClampedCamPos,
+      setArenaCamScale,
+    } = createRoomArena();
+    const contactDistSq = (eCfg.radius + pCfg.radius) ** 2;
+
+    let firewaiting = false;
+    let swingTilt = 0;
+    let swingDir = 1;
+    let invulnTimer = 0;
+    let roomCleared = false;
+    let paused = false;
+
+    function updateDynamicCamZoom() {
+      // Gently zoom out as the sword gets massive so you can see the whole blade
+      const zoomOut = Math.min(0.28, swordState.kills * 0.008);
+      setArenaCamScale(CONFIG.camScale - zoomOut);
+    }
+    updateDynamicCamZoom();
+
+    // --- HUD ---
+    const swordStatsText = add([
+      text("", { size: 25 }),
+      color(BLACK),
+      pos(22, 24),
+      fixed(),
+      z(50),
+      wiggle(0.4),
+    ]);
+
+    function refreshSwordHud() {
+      const st = swordState.getStats();
+      swordStatsText.text = `THE EVERYTHING SWORD  |  Kills: ${swordState.kills}  |  Length: ${Math.round(st.length)}  |  DMG: ${st.damage.toFixed(1)}`;
+    }
+    refreshSwordHud();
+
+    add([
+      text(`Sword Room ${roomIndex + 1}`, { size: 30 }),
+      color(BLACK),
+      pos(width() - 74, 18),
+      anchor("topright"),
+      fixed(),
+      z(50),
+      wiggle(0.5),
+    ]);
+
+    const exitBtn = makeButton({
+      w: 44,
+      h: 44,
+      position: vec2(width() - 34, 34),
+      baseColor: rgb(182, 18, 18),
+      hoverColor: rgb(255, 115, 115),
+      hoverScale: 1.08,
+      wiggleArgs: [0.2, 10],
+      extra: [fixed(), z(50)],
+      onClick: () => go("menu"),
+    });
+
+    // --- PLAYER & GROWING EVERYTHING SWORD ---
+    const player = add([
+      sprite("bean"),
+      pos(roomCenter.x, botY - 120),
+      area({ shape: new Circle(vec2(0), pCfg.radius) }),
+      body(),
+      health(hp),
+      opacity(1),
+      anchor("center"),
+      "player",
+    ]);
+
+    setCamPos(getClampedCamPos(player.pos));
+
+    const weaponRig = player.add([pos(0, 4), rotate(0), scale(1, 1), z(2)]);
+
+    // Golden hilt + crossguard
+    weaponRig.add([
+      rect(22, 10, { radius: 3 }),
+      pos(12, 0),
+      anchor("left"),
+      color(235, 195, 70),
+      outline(2, BLACK),
+      z(2),
+    ]);
+    weaponRig.add([
+      rect(10, 38, { radius: 3 }),
+      pos(32, 0),
+      anchor("center"),
+      color(235, 195, 70),
+      outline(2, BLACK),
+      z(3),
+    ]);
+
+    // Core blade that scales with kill count
+    const initStats = swordState.getStats();
+    const bladeCore = weaponRig.add([
+      rect(initStats.length, initStats.bladeWidth, { radius: 6 }),
+      pos(34, 0),
+      anchor("left"),
+      color(185, 192, 200),
+      outline(3, BLACK),
+      z(1),
+    ]);
+
+    // Container for absorbed random sprites/items stuck along the blade
+    const chunksLayer = weaponRig.add([pos(34, 0), z(2)]);
+
+    function renderChunkVisual(chunk, popIn = false) {
+      const baseComps = [
+        pos(chunk.dist, chunk.sideOffset),
+        anchor("center"),
+        rotate(chunk.angle),
+        spriteWiggle(0.5, 8),
+        z(2),
+      ];
+
+      let obj;
+      if (chunk.sprite) {
+        const targetScale = chunk.scale ?? 0.75;
+        obj = chunksLayer.add([
+          sprite(chunk.sprite),
+          ...(chunk.tint ? [color(...chunk.tint)] : []),
+          scale(popIn ? 0.1 : targetScale),
+          ...baseComps,
+        ]);
+        if (popIn) {
+          let t = 0;
+          obj.onUpdate(() => {
+            if (t >= 1) return;
+            t = Math.min(1, t + dt() * 6);
+            obj.scale = vec2(lerp(1.5, targetScale, t));
+          });
+        }
+      } else {
+        obj = chunksLayer.add([
+          rect(chunk.w ?? 26, chunk.h ?? 14, { radius: 3 }),
+          color(...(chunk.tint ?? [150, 150, 150])),
+          outline(2, BLACK),
+          scale(popIn ? 1.4 : 1),
+          ...baseComps,
+        ]);
+        if (popIn) {
+          let t = 0;
+          obj.onUpdate(() => {
+            if (t >= 1) return;
+            t = Math.min(1, t + dt() * 6);
+            obj.scale = vec2(lerp(1.4, 1, t));
+          });
+        }
+      }
+    }
+
+    // Re-attach all chunks accumulated so far
+    for (const chunk of swordState.chunks) {
+      renderChunkVisual(chunk, false);
+    }
+
+    function syncSwordDimensions() {
+      const st = swordState.getStats();
+      bladeCore.width = st.length;
+      bladeCore.height = st.bladeWidth;
+      refreshSwordHud();
+      updateDynamicCamZoom();
+    }
+
+    function absorbKillIntoSword(killPos) {
+      const prevLen = swordState.getStats().length;
+      swordState.kills += 1;
+      const newStats = swordState.getStats();
+
+      // Pick a random entry from SWORD_CHUNK_POOL and stick it near the newly grown blade section
+      const template = choose(SWORD_CHUNK_POOL);
+      const maxSpread = newStats.bladeWidth * 0.42;
+      const newChunk = {
+        ...template,
+        dist: rand(Math.max(18, prevLen - 25), newStats.length - 10),
+        sideOffset: rand(-maxSpread, maxSpread),
+        angle: rand(-45, 45),
+      };
+
+      swordState.chunks.push(newChunk);
+      renderChunkVisual(newChunk, true);
+      syncSwordDimensions();
+
+      shake(Math.min(14, 4 + swordState.kills * 0.25));
+
+      const popText = add([
+        text(`+${template.name}!`, { size: 22 }),
+        color(50, 130, 65),
+        pos(killPos.x, killPos.y - 24),
+        anchor("center"),
+        wiggle(1.0),
+        z(30),
+        {
+          update() {
+            this.pos.y -= 42 * dt();
+          },
+        },
+      ]);
+      wait(0.65, () => destroy(popText));
+    }
+
+    // --- COMBAT ---
+    function getAimDir() {
+      const diff = toWorld(mousePos()).sub(player.pos);
+      return diff.slen() > 0 ? diff.unit() : RIGHT;
+    }
+
+    function swingEverythingSword() {
+      const st = swordState.getStats();
+      const aimDir = getAimDir();
+      const perpDir = vec2(-aimDir.y, aimDir.x);
+
+      firewaiting = true;
+      swingTilt = swingDir * 68;
+      swingDir *= -1;
+      wait(0.16, () => {
+        swingTilt = 0;
+      });
+
+      const totalReach = st.length + 28;
+      const slash = player.add([
+        rect(totalReach, st.swingWidth, { radius: 14 }),
+        pos(aimDir.scale(totalReach / 2 + 12)),
+        rotate(aimDir.angle()),
+        color(255, 245, 210),
+        outline(3, BLACK),
+        opacity(0.45),
+        anchor("center"),
+        z(1),
+      ]);
+      wait(0.14, () => destroy(slash));
+
+      for (const enemy of get("enemy")) {
+        const toEnemy = enemy.pos.sub(player.pos);
+        const forward = toEnemy.dot(aimDir);
+        const side = Math.abs(toEnemy.dot(perpDir));
+
+        const inReach = forward >= -15 && forward <= totalReach + eCfg.radius;
+        const inWidth = side <= st.swingWidth / 2 + eCfg.radius;
+
+        if (inReach && inWidth) {
+          const pushDir = toEnemy.slen() > 0 ? toEnemy : aimDir;
+          hitEnemy(enemy, st.damage, st.knockback, pushDir);
+        }
+      }
+
+      wait(1 / sCfg.firerate, () => {
+        firewaiting = false;
+      });
+    }
+
+    function hitEnemy(enemy, damage, knockback = 0, pushDir = vec2(0)) {
+      enemy.hp -= damage;
+      flashTint(enemy, WHITE, 0.06);
+      if (knockback > 0 && pushDir.slen() > 0) {
+        const kbForce = map(knockback, 1, 10, 220, 1450);
+        enemy.knockback = pushDir.unit().scale(kbForce);
+      }
+    }
+
+    function damagePlayer(amount) {
+      if (invulnTimer > 0) return;
+      player.hp = Math.max(0, player.hp - amount);
+      invulnTimer = pCfg.invulnDuration;
+      shake(6);
+
+      if (player.hp <= 0) {
+        go("gameover");
+      }
+    }
+
+    function spawnRoomEnemies(count) {
+      for (let i = 0; i < count; i++) {
+        const spawnPos = vec2(
+          rand(leftX + 90, rightX - 90),
+          rand(topY + 90, roomCenter.y - 20),
+        );
+        const enemy = add([
+          sprite("bean"),
+          color(220, 55, 55),
+          pos(spawnPos),
+          area({ shape: new Circle(vec2(0), eCfg.radius) }),
+          body(),
+          rotate(),
+          spriteWiggle(2, 8),
+          health(eCfg.baseHp + 6 + roomIndex * 10),
+          z(-1),
+          anchor("center"),
+          "enemy",
+          {
+            knockback: vec2(0),
+            speed: eCfg.speed + 18 + roomIndex * 14,
+          },
+        ]);
+        enemy.onDeath(() => {
+          const deathPos = enemy.pos.clone();
+          destroy(enemy);
+          absorbKillIntoSword(deathPos);
+          checkRoomCleared();
+        });
+      }
+    }
+
+    function advanceToNextSwordRoom() {
+      const nextRoom = roomIndex + 1;
+      if (nextRoom < SWORD_ROOM_WAVES.length) {
+        go("everythingSword", {
+          roomIndex: nextRoom,
+          hp: player.hp,
+          swordState,
+        });
+      } else {
+        go("bossStub", { swordState });
+      }
+    }
+
+    function openRoomClearModal() {
+      paused = true;
+
+      add([
+        rect(width(), height()),
+        color(0, 0, 0),
+        opacity(0.45),
+        fixed(),
+        z(80),
+      ]);
+
+      add([
+        rect(450, 240, { radius: 8 }),
+        pos(width() / 2, height() / 2),
+        anchor("center"),
+        color(250, 245, 235),
+        outline(4, BLACK),
+        rotate(),
+        spriteWiggle(0.3, 8),
+        fixed(),
+        z(81),
+      ]);
+
+      add([
+        text("ROOM CLEARED!", { size: 42 }),
+        color(40, 140, 70),
+        pos(width() / 2, height() / 2 - 52),
+        anchor("center"),
+        fixed(),
+        z(82),
+        wiggle(1.1),
+      ]);
+
+      add([
+        text(`Sword Kills: ${swordState.kills}`, { size: 24 }),
+        color(80, 70, 60),
+        pos(width() / 2, height() / 2 - 8),
+        anchor("center"),
+        fixed(),
+        z(82),
+        wiggle(0.5),
+      ]);
+
+      makeButton({
+        label:
+          roomIndex + 1 < SWORD_ROOM_WAVES.length
+            ? "Next Room ->"
+            : "Final Boss ->",
+        textSize: 28,
+        w: 230,
+        h: 68,
+        position: vec2(width() / 2, height() / 2 + 48),
+        baseColor: rgb(165, 240, 180),
+        hoverColor: rgb(130, 225, 150),
+        extra: [fixed(), z(82)],
+        onClick: () => advanceToNextSwordRoom(),
+      });
+    }
+
+    function checkRoomCleared() {
+      wait(0.25, () => {
+        if (!roomCleared && get("enemy").length === 0) {
+          roomCleared = true;
+          openRoomClearModal();
+        }
+      });
+    }
+
+    spawnRoomEnemies(SWORD_ROOM_WAVES[roomIndex]);
+    addPointer();
+    setCursor("none");
+
+    onKeyPress("escape", () => go("menu"));
+
+    onMousePress("left", () => {
+      if (paused) return;
+      if (!exitBtn.isHovering() && !firewaiting) {
+        swingEverythingSword();
+      }
+    });
+
+    onUpdate("enemy", (enemy) => {
+      if (paused) return;
+      const kb = enemy.knockback;
+      const diff = player.pos.sub(enemy.pos);
+      const distSq = diff.slen();
+      const chase = distSq > 0 ? diff.unit().scale(enemy.speed) : vec2(0);
+
+      enemy.move(kb.slen() > 10000 ? kb : chase.add(kb));
+      enemy.knockback = kb.lerp(vec2(0), 8 * dt());
+
+      if (distSq <= contactDistSq) {
+        damagePlayer(eCfg.contactDamage);
+      }
+    });
+
+    onUpdate(() => {
+      if (paused) return;
+
+      const aimDir = getAimDir();
+      const facingLeft = aimDir.x < 0;
+      weaponRig.scale.y = facingLeft ? -1 : 1;
+      weaponRig.angle = aimDir.angle() + (facingLeft ? -swingTilt : swingTilt);
+
+      if (invulnTimer > 0) {
+        invulnTimer = Math.max(0, invulnTimer - dt());
+        player.opacity = Math.floor(time() * 20) % 2 === 0 ? 0.35 : 1;
+      } else {
+        player.opacity = 1;
+      }
+
+      setCamPos(
+        getCamPos().lerp(getClampedCamPos(player.pos), CONFIG.camSpeed * dt()),
+      );
+
+      const dir = vec2(0, 0);
+      if (isKeyDown("w")) dir.y -= 1;
+      if (isKeyDown("a")) dir.x -= 1;
+      if (isKeyDown("s")) dir.y += 1;
+      if (isKeyDown("d")) dir.x += 1;
+
+      if (dir.slen() > 0) {
+        player.move(dir.unit().scale(pCfg.speed));
+      }
+    });
+  },
+);
+
+// ==========================================
+// ACT 5 STUB: PUNCHLINE BOSS FIGHT
+// ==========================================
+scene("bossStub", ({ swordState = createInitialSwordState() } = {}) => {
+  setCursor("none");
+  setCamScale(1);
+  setCamPos(center());
+
+  const st = swordState.getStats();
+
+  add([
+    text("FINAL BOSS ROOM (NEXT UP!)", { size: 46 }),
+    color(BLACK),
+    pos(width() / 2, height() / 2 - 90),
     anchor("center"),
     wiggle(1.2),
   ]);
 
   add([
-    text("Hilt consumes weapons -> Everything Sword next!", { size: 26 }),
+    text(
+      `Your Everything Sword absorbed ${swordState.kills} enemies\n(Length: ${Math.round(st.length)} | Damage: ${st.damage.toFixed(1)})`,
+      { size: 26, align: "center" },
+    ),
     color(80, 70, 60),
-    pos(width() / 2, height() / 2),
+    pos(width() / 2, height() / 2 - 10),
     anchor("center"),
     wiggle(0.6),
   ]);
 
   makeButton({
     label: "Back to Menu",
-    textSize: 24,
-    w: 200,
-    h: 60,
-    position: vec2(width() / 2, height() / 2 + 80),
+    textSize: 26,
+    w: 220,
+    h: 65,
+    position: vec2(width() / 2, height() / 2 + 85),
     onClick: () => go("menu"),
   });
 
@@ -1106,6 +1686,8 @@ scene("bagCutscene", () => {
 
 scene("gameover", () => {
   setCursor("none");
+  setCamScale(1);
+  setCamPos(center());
 
   add([
     text("Game Over", { size: 64 }),
@@ -1116,7 +1698,7 @@ scene("gameover", () => {
   ]);
 
   makeButton({
-    label: "Retry?",
+    label: "Retry",
     textSize: 30,
     w: 170,
     h: 65,
