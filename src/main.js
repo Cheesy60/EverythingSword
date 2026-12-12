@@ -11,7 +11,144 @@ kaplay({
 });
 
 loadRoot("./");
+const ATMOSPHERE = {
+  vignette: 0.24,
+  warmth: 0.35,
+  grain: 0.026,
+};
+loadSound("click", "sounds/click.wav");
 
+function playClick() {
+  play("click", {
+    volume: rand(0.018, 0.028),
+    detune: rand(-60, 60),
+  });
+}
+loadSound("player_death", "sounds/player_death.wav");
+
+function playPlayerDeath({ isAmbush = false } = {}) {
+  play("player_death", {
+    volume: isAmbush ? 0.05 : 0.035,
+    detune: isAmbush ? -180 : 0,
+  });
+}
+loadSound("get_sword", "sounds/get_sword.wav");
+
+function playGetSword() {
+  play("get_sword", {
+    volume: 0.045,
+    detune: 0,
+  });
+}
+loadSound("enemy_death", "sounds/enemy_death.wav");
+
+let lastEnemyDeathTime = -1;
+
+function playEnemyDeath({ isBoss = false } = {}) {
+  if (!isBoss && time() - lastEnemyDeathTime < 0.06) return;
+  lastEnemyDeathTime = time();
+
+  play("enemy_death", {
+    volume: isBoss ? 0.045 : rand(0.015, 0.03),
+    detune: isBoss ? -380 : rand(-150, 150),
+  });
+}
+loadSound("swing", "sounds/swing.wav");
+
+function playSwing(swordKills = 0) {
+  // Pitch drops deeper as The Everything Sword grows larger
+  const sizeDrop = Math.min(450, swordKills * 3);
+  play("swing", {
+    volume: rand(0.01, 0.03),
+    detune: -sizeDrop + rand(-110, 110),
+  });
+}
+function playCycleWeaponAttack(weaponId) {
+  if (weaponId === "knives") {
+    play("swing", {
+      volume: rand(0.01, 0.02),
+      detune: rand(340, 480),
+    });
+  } else if (weaponId === "dagger") {
+    play("swing", {
+      volume: rand(0.02, 0.03),
+      detune: rand(120, 240),
+    });
+  } else if (weaponId === "gun") {
+    // Swap "swing" for "shoot" later if you export a separate shoot.wav
+    play("swing", {
+      volume: rand(0.03, 0.05),
+
+      detune: rand(-480, -340),
+    });
+  }
+}
+loadSound("step", "sounds/step.wav");
+
+let stepFootParity = 1;
+let lastStepTime = -1;
+
+function playFootstep(scaleMult = 1) {
+  if (time() - lastStepTime < 0.26) return;
+  lastStepTime = time();
+
+  stepFootParity *= -1;
+  const footBias = stepFootParity * 45;
+  const sizePitch = scaleMult < 0.7 ? 160 : 0;
+
+  play("step", {
+    volume: rand(0.009, 0.02),
+    detune: footBias + sizePitch + rand(-140, 140),
+  });
+}
+loadShader(
+  "sketchbookAtmosphere",
+  null,
+  `
+  uniform float u_time;
+  uniform float u_vignette;
+  uniform float u_warmth;
+  uniform float u_grain;
+
+  float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+  }
+
+  vec4 frag(vec2 pos, vec2 uv, vec4 color, sampler2D tex) {
+    vec4 c = def_frag();
+
+    // 1. S-curve contrast boost so hand-drawn lines & bricks pop
+    vec3 col = c.rgb;
+    col = mix(col, col * col * (3.0 - 2.0 * col), 0.3);
+
+    // 2. Warm lantern highlights vs. cool indigo dungeon shadows
+    float luma = dot(col, vec3(0.299, 0.587, 0.114));
+    vec3 shadowTint = vec3(0.82, 0.84, 1.05);
+    vec3 highlightTint = mix(vec3(1.0), vec3(1.10, 1.01, 0.88), u_warmth);
+    col *= mix(shadowTint, highlightTint, smoothstep(0.15, 0.85, luma));
+
+    // 3. Sketchbook paper grain synced to 8 FPS hand-drawn wiggle
+    float steppedTime = floor(u_time * 8.0);
+    float n = hash(floor(pos * 0.5) + vec2(steppedTime * 17.0, steppedTime * 31.0));
+    col += (n - 0.5) * u_grain;
+
+    // 4. Edge vignette
+    vec2 centered = uv - 0.5;
+    float dist = length(centered * vec2(1.15, 0.95));
+    float vig = smoothstep(0.32, 0.88, dist);
+    col *= 1.0 - vig * u_vignette;
+
+    return vec4(clamp(col, 0.0, 1.0), c.a);
+  }
+`,
+);
+
+usePostEffect("sketchbookAtmosphere", () => ({
+  u_time: time(),
+  u_vignette: ATMOSPHERE.vignette,
+  u_warmth: ATMOSPHERE.warmth,
+  u_grain: ATMOSPHERE.grain,
+}));
 loadShader(
   "sharp",
   null,
@@ -29,11 +166,11 @@ loadFont("patrick", "fonts/PatrickHand-Regular.ttf", {
 });
 
 // ==========================================
-// SPRITE ASSETS (ALL 60 FINAL PNGS)
+// SPRITE ASSETS
 // ==========================================
 // Core Characters, Cursors, UI & Lighting
-// (When you add walk/idle animation frames later, add sliceX & anims right here)
-loadSprite("player", "sprites/player.png");
+loadSprite("player_normal", "sprites/player_normal.png");
+loadSprite("player_transformed", "sprites/player_transformed.png");
 loadSprite("hilt", "sprites/hilt.png");
 loadSprite("cursor_pointer", "sprites/cursor_pointer.png");
 loadSprite("cursor_sword", "sprites/cursor_sword.png");
@@ -42,7 +179,6 @@ loadSprite("mouse_click", "sprites/mouse_click.png");
 loadSprite("kaplay", "sprites/kaplay.png");
 
 // Act 1 Weapons, Projectiles & Everything Sword Junk
-// (Swapped knife & dagger file paths to match the exported filenames)
 loadSprite("knife", "sprites/dagger.png");
 loadSprite("dagger", "sprites/knife.png");
 loadSprite("gun", "sprites/gun.png");
@@ -55,6 +191,7 @@ loadSprite("bone", "sprites/bone.png");
 // Dungeon Tiles, Props, Enemies & Boss
 loadSprite("dungeon_floor_tile", "sprites/dungeon_floor_tile.png");
 loadSprite("dungeon_wall_tile", "sprites/dungeon_wall_tile.png");
+loadSprite("dungeon_corner_tile", "sprites/dungeon_corner_tile.png");
 loadSprite("door_closed", "sprites/door_closed.png");
 loadSprite("door_open", "sprites/door_open.png");
 loadSprite("pedestal", "sprites/pedestal.png");
@@ -84,7 +221,7 @@ loadSprite("pine_tree", "sprites/pine_tree.png");
 loadSprite("boulder", "sprites/boulder.png");
 loadSprite("mountain", "sprites/mountain.png");
 
-// Space Stars & 6 Space Progression Scenes
+// Space Stars & Cosmic Progression
 loadSprite("star_1", "sprites/star_1.png");
 loadSprite("star_2", "sprites/star_2.png");
 loadSprite("star_3", "sprites/star_3.png");
@@ -107,15 +244,15 @@ const _text = text;
 window.text = (str, opt) => _text(str, { letterSpacing: 3, ...opt });
 
 // Dual cursor: "pointer" for menus/cutscenes, "sword" for combat & swiping
-function addPointer(mode = "sword") {
-  const isPointer = mode === "pointer";
+// Unified pointer cursor across all scenes
+function addPointer() {
   return add([
-    sprite(isPointer ? "cursor_pointer" : "cursor_sword"),
+    sprite("cursor_pointer"),
     scale(1.45),
     pos(),
-    anchor(isPointer ? vec2(-0.35, -0.35) : vec2(-0.55, -0.55)),
+    anchor(vec2(-0.35, -0.35)),
     fixed(),
-    z(120),
+    z(150),
     fakeMouse(),
   ]);
 }
@@ -224,8 +361,10 @@ function makeButton({
     btn.color = resolve(baseColor);
   });
 
-  if (onClick) btn.onClick(onClick);
-  return btn;
+btn.onClick(() => {
+    playClick();
+    if (onClick) onClick();
+  });
 }
 
 function flashTint(obj, flashColor = WHITE, duration = 0.07) {
@@ -241,10 +380,38 @@ function flashTint(obj, flashColor = WHITE, duration = 0.07) {
   });
 }
 
-function fadeToBlack(duration = 1.0, onComplete) {
+let isTransitioning = false;
+let fadeInDurationOnEnter = 0;
+
+function fadeFromBlack(duration = 0.45) {
+  if (duration <= 0) return;
+  add([
+    rect(width() + 20, height() + 20),
+    pos(center()),
+    anchor("center"),
+    color(0, 0, 0),
+    opacity(1),
+    fixed(),
+    z(200),
+    {
+      update() {
+        this.opacity = Math.max(0, this.opacity - dt() / duration);
+        if (this.opacity <= 0) {
+          destroy(this);
+        }
+      },
+    },
+  ]);
+}
+
+function fadeToBlack(duration = 0.55, onComplete, fadeInDur = 0.45) {
+  if (isTransitioning) return;
+  isTransitioning = true;
   let done = false;
   add([
-    rect(width(), height()),
+    rect(width() + 20, height() + 20),
+    pos(center()),
+    anchor("center"),
     color(0, 0, 0),
     opacity(0),
     fixed(),
@@ -255,6 +422,7 @@ function fadeToBlack(duration = 1.0, onComplete) {
         this.opacity = Math.min(1, this.opacity + dt() / duration);
         if (this.opacity >= 1) {
           done = true;
+          fadeInDurationOnEnter = fadeInDur;
           if (onComplete) onComplete();
         }
       },
@@ -262,15 +430,161 @@ function fadeToBlack(duration = 1.0, onComplete) {
   ]);
 }
 
+function transitionTo(
+  sceneName,
+  params,
+  outDuration = 0.55,
+  inDuration = 0.45,
+) {
+  fadeToBlack(
+    outDuration,
+    () => wait(0, () => go(sceneName, params)),
+    inDuration,
+  );
+}
+const _scene = scene;
+window.scene = (name, fn) =>
+  _scene(name, (...args) => {
+    isTransitioning = false;
+    const inDur = fadeInDurationOnEnter;
+    fadeInDurationOnEnter = 0;
+    fn(...args);
+    if (inDur > 0) {
+      fadeFromBlack(inDur);
+    }
+  });
+
+// ==========================================
+// PAUSE MENU CONTROLLER (ESC TO PAUSE)
+// ==========================================
+function setupPauseMenu(onRestart = null) {
+  let paused = false;
+  let pauseNodes = [];
+
+  function closePause() {
+    if (!paused) return;
+    paused = false;
+    destroyAll("pauseUI");
+    for (const n of pauseNodes) {
+      if (n && n.exists()) destroy(n);
+    }
+    pauseNodes = [];
+  }
+
+  function openPause() {
+    if (paused) return;
+    paused = true;
+    destroyAll("pauseUI");
+
+    const backdrop = add([
+      rect(width() + 20, height() + 20),
+      pos(center()),
+      anchor("center"),
+      color(12, 10, 18),
+      opacity(0.65),
+      fixed(),
+      z(130),
+      "pauseUI",
+    ]);
+
+    const panel = add([
+      rect(420, onRestart ? 340 : 270, { radius: 12 }),
+      pos(center()),
+      anchor("center"),
+      color(248, 242, 228),
+      outline(4, BLACK),
+      fixed(),
+      z(131),
+      "pauseUI",
+    ]);
+
+    const title = add([
+      text("PAUSED", { size: 46 }),
+      color(BLACK),
+      pos(width() / 2, height() / 2 - (onRestart ? 110 : 78)),
+      anchor("center"),
+      fixed(),
+      z(132),
+      wiggle(0.8),
+      "pauseUI",
+    ]);
+
+    const resumeBtn = makeButton({
+      label: "Resume",
+      textSize: 26,
+      w: 240,
+      h: 58,
+      position: vec2(width() / 2, height() / 2 - (onRestart ? 32 : 2)),
+      baseColor: rgb(185, 240, 195),
+      hoverColor: rgb(150, 225, 165),
+      extra: [fixed(), z(132), "pauseUI"],
+      onClick: () => wait(0, closePause),
+    });
+
+    pauseNodes = [backdrop, panel, title, resumeBtn];
+
+    if (onRestart) {
+      const restartBtn = makeButton({
+        label: "Restart Stage",
+        textSize: 24,
+        w: 240,
+        h: 56,
+        position: vec2(width() / 2, height() / 2 + 40),
+        baseColor: rgb(252, 246, 232),
+        hoverColor: rgb(255, 230, 175),
+        extra: [fixed(), z(132), "pauseUI"],
+        onClick: () =>
+          wait(0, () => {
+            closePause();
+            onRestart();
+          }),
+      });
+      pauseNodes.push(restartBtn);
+    }
+
+    const menuBtn = makeButton({
+      label: "Main Menu",
+      textSize: 24,
+      w: 240,
+      h: 56,
+      position: vec2(width() / 2, height() / 2 + (onRestart ? 112 : 72)),
+      baseColor: rgb(252, 246, 232),
+      hoverColor: rgb(245, 200, 200),
+      extra: [fixed(), z(132), "pauseUI"],
+      onClick: () =>
+        wait(0, () => {
+          closePause();
+          transitionTo("menu", undefined, 0.45, 0.4);
+        }),
+    });
+    pauseNodes.push(menuBtn);
+  }
+
+  onKeyPress("escape", () => {
+    if (paused) closePause();
+    else openPause();
+  });
+
+  return {
+    isPaused: () => paused,
+  };
+}
 // ==========================================
 // DUNGEON LIGHTING HELPERS (light_glow.png)
 // ==========================================
-function addDungeonDarknessOverlay(darknessAlpha = 0.24) {
+// ==========================================
+// DUNGEON LIGHTING HELPERS (light_glow.png)
+// ==========================================
+function addDungeonDarknessOverlay(darknessAlpha = 0.36) {
+  ATMOSPHERE.vignette = 0.52;
+  ATMOSPHERE.warmth = 1.0;
+  ATMOSPHERE.grain = 0.032;
+
   return add([
     rect(width() + 20, height() + 20),
     pos(center()),
     anchor("center"),
-    color(14, 12, 22),
+    color(12, 10, 22),
     opacity(darknessAlpha),
     fixed(),
     z(35),
@@ -367,19 +681,20 @@ function spawnSwingArcParticles(originPos, aimDir, reach, swingWidth, swingDir =
 const CONFIG = {
   camSpeed: 6,
   camScale: 1.45,
+  // Exact multiples of 128px so wall & corner tiles snap cleanly
   room: {
-    w: 1850,
-    h: 1150,
+    w: 1152,
+    h: 768,
     wallThick: 128,
   },
   corridor: {
-    w: 620,
-    h: 1150,
+    w: 512,
+    h: 768,
     wallThick: 128,
   },
   player: {
     speed: 220,
-    corridorSpeed: 375,
+    corridorSpeed: 300,
     spriteScale: 0.58,
     maxHp: 200,
     radius: 30,
@@ -410,28 +725,53 @@ const CONFIG = {
   },
 };
 
-// Centralized player builder (ready for idle/walk animations when you draw them later)
-function createPlayer(spawnPos, scaleMult = 1, extraComps = []) {
+// Centralized player builder with normal/transformed sprite + walk-hop animation
+function createPlayer(
+  spawnPos,
+  scaleMult = 1,
+  extraComps = [],
+  { transformed = false, hopAmp = 7, hopFreq = 5.5, footsteps = true } = {},
+) {
   const s = CONFIG.player.spriteScale * scaleMult;
-  return add([
-    sprite("player"),
+  const spriteKey = transformed ? "player_transformed" : "player_normal";
+  const playerObj = add([
+    sprite(spriteKey),
     scale(s),
     pos(spawnPos),
     anchor("center"),
     "player",
     {
+      scaleMult,
       animState: "idle",
+      visualChild: null,
+      hopPhase: 0,
+      lastStepCycle: 0,
       setAnim(nextAnim) {
-        if (this.animState === nextAnim) return;
         this.animState = nextAnim;
-        // Uncomment once "player" has sliceX & anims configured in loadSprite:
-        // this.play(nextAnim);
+      },
+      update() {
+        if (this.animState === "walk") {
+          this.hopPhase += dt() * hopFreq;
+          const hopOffset = -Math.abs(Math.sin(this.hopPhase)) * hopAmp;
+          this.anchor = vec2(0, -hopOffset / Math.max(20, this.height || 96));
+
+          // Trigger a varied footstep each time the hop touches down
+          const stepCycle = Math.floor(this.hopPhase / Math.PI);
+          if (stepCycle > this.lastStepCycle) {
+            this.lastStepCycle = stepCycle;
+            if (footsteps) playFootstep(this.scaleMult);
+          }
+        } else {
+          this.hopPhase = 0;
+          this.lastStepCycle = 0;
+          this.anchor = "center";
+        }
       },
     },
     ...extraComps,
   ]);
+  return playerObj;
 }
-
 // ==========================================
 // ENEMY POOLS (BY ACT / REGION)
 // ==========================================
@@ -498,11 +838,11 @@ function createInitialSwordState() {
     tierScale: 1,
     visualTipOverride: null,
     chunks: [
-      { ...DUNGEON_SWORD_JUNK_POOL[1], dist: 14, sideOffset: -3, angle: -14 },
-      { ...DUNGEON_SWORD_JUNK_POOL[0], dist: 26, sideOffset: 5, angle: 16 },
-      { ...DUNGEON_SWORD_JUNK_POOL[2], dist: 38, sideOffset: -4, angle: -10 },
-      { ...DUNGEON_SWORD_JUNK_POOL[0], dist: 52, sideOffset: 4, angle: 14 },
-      { ...DUNGEON_SWORD_JUNK_POOL[1], dist: 64, sideOffset: -2, angle: -8 },
+      { ...DUNGEON_SWORD_JUNK_POOL[1], dist: 8, sideOffset: -3, angle: -14 },
+      { ...DUNGEON_SWORD_JUNK_POOL[0], dist: 20, sideOffset: 5, angle: 16 },
+      { ...DUNGEON_SWORD_JUNK_POOL[2], dist: 32, sideOffset: -4, angle: -10 },
+      { ...DUNGEON_SWORD_JUNK_POOL[0], dist: 46, sideOffset: 4, angle: 14 },
+      { ...DUNGEON_SWORD_JUNK_POOL[1], dist: 58, sideOffset: -2, angle: -8 },
     ],
     getStats() {
       const baseVisual =
@@ -512,7 +852,7 @@ function createInitialSwordState() {
       return {
         length:
           this.visualTipOverride !== null
-            ? Math.max(130, this.visualTipOverride + 26)
+            ? Math.max(150, this.visualTipOverride + 26)
             : sCfg.baseLength + this.kills * sCfg.lengthPerKill,
         visualLength: baseVisual,
         bladeWidth: sCfg.baseWidth + this.kills * sCfg.widthPerKill,
@@ -536,24 +876,38 @@ function cloneSwordState(state) {
   return cloned;
 }
 
-function compressSwordTier(swordState, factor = 0.34, newBaseTip = 140) {
+// Compresses absorbed chunks tightly against the hilt while keeping the sword big
+function compressSwordTier(swordState, factor = 0.55, newBaseTip = 165) {
   swordState.tierScale = (swordState.tierScale ?? 1) * factor;
-  let maxEdge = 24;
+  let maxEdge = 16;
 
-  for (const chunk of swordState.chunks) {
-    chunk.dist = Math.max(8, chunk.dist * factor);
+  for (let i = 0; i < swordState.chunks.length; i++) {
+    const chunk = swordState.chunks[i];
+    chunk.dist = Math.max(2, chunk.dist * factor);
     chunk.sideOffset *= factor;
     if (chunk.w) chunk.w = Math.max(5, chunk.w * factor);
     if (chunk.h) chunk.h = Math.max(4, chunk.h * factor);
     if (chunk.circleR) chunk.circleR = Math.max(4, chunk.circleR * factor);
-    if (chunk.scale) chunk.scale = Math.max(0.08, chunk.scale * factor);
+    if (chunk.scale) chunk.scale = Math.max(0.1, chunk.scale * factor);
 
     const halfSize = Math.max(
       (chunk.w ?? 0) * 0.5,
       chunk.circleR ?? 0,
-      (chunk.scale ?? 0) * 32,
+      (chunk.scale ?? 0) * 28,
     );
     maxEdge = Math.max(maxEdge, chunk.dist + halfSize);
+  }
+
+  // Pull the earliest chunk right up to dist = 2 so there is never an empty gap after the hilt
+  if (swordState.chunks.length > 0) {
+    const minDist = Math.min(...swordState.chunks.map((c) => c.dist));
+    const shift = Math.max(0, minDist - 2);
+    if (shift > 0) {
+      for (const c of swordState.chunks) {
+        c.dist = Math.max(2, c.dist - shift);
+      }
+      maxEdge = Math.max(16, maxEdge - shift);
+    }
   }
 
   const cap = CONFIG.everythingSword.maxVisualChunks;
@@ -561,10 +915,11 @@ function compressSwordTier(swordState, factor = 0.34, newBaseTip = 140) {
     swordState.chunks = swordState.chunks.slice(swordState.chunks.length - cap);
   }
 
-  swordState.visualTipOverride = Math.max(newBaseTip, maxEdge + 12);
+  swordState.visualTipOverride = Math.max(newBaseTip, maxEdge + 10);
 }
 
-// Shared controller for rendering, swinging, and scaling The Everything Sword
+// Shared controller for rendering, swinging, and scaling The Everything Sword.
+// Automatically counter-scales against ant-sized player scaleMult so the sword stays full-sized!
 function attachEverythingSword(
   player,
   swordState,
@@ -582,18 +937,27 @@ function attachEverythingSword(
   let swingDir = 1;
   let lastKillShakeTime = -1;
 
-  const weaponRig = player.add([pos(anchorOffset), rotate(0), scale(1, 1), z(2)]);
+  const pMult = player.scaleMult ?? 1;
+  const rigBaseScale = 1 / pMult;
+
+  const weaponRig = player.add([
+    pos(anchorOffset),
+    rotate(0),
+    scale(rigBaseScale, rigBaseScale),
+    z(2),
+  ]);
 
   weaponRig.add([
     sprite("hilt"),
-    pos(42 * hiltScale, 0),
+    pos(38 * hiltScale, 0),
     anchor("center"),
     rotate(90),
     scale(0.56 * hiltScale),
     z(3),
   ]);
 
-  const chunksLayer = weaponRig.add([pos(54 * hiltScale, 0), z(2)]);
+  // Starts right at the guard of the hilt so chunks sit flush against it
+  const chunksLayer = weaponRig.add([pos(46 * hiltScale, 0), z(2)]);
 
   function renderChunkVisual(chunk, popIn = false) {
     const baseComps = [
@@ -695,8 +1059,8 @@ function attachEverythingSword(
     swordState.kills += 1;
 
     const placedChunk = {
-      dist: prevTip + growthAdvance * 0.45,
-      sideOffset: rand(-10, 10),
+      dist: Math.max(4, prevTip + growthAdvance * 0.35),
+      sideOffset: rand(-8, 8),
       angle: rand(-22, 22),
       z: 3,
       ...customChunk,
@@ -745,8 +1109,8 @@ function attachEverythingSword(
     const maxSpread = Math.min(34, newStats.bladeWidth * 0.36);
     const placement = {
       dist: rand(
-        Math.max(12, prevVisualLen - 26),
-        Math.max(18, newStats.visualLength - 4),
+        Math.max(4, prevVisualLen - 26),
+        Math.max(12, newStats.visualLength - 4),
       ),
       sideOffset: rand(-maxSpread, maxSpread),
       angle: rand(-45, 45),
@@ -795,6 +1159,7 @@ function attachEverythingSword(
 
   function swing(aimDir, onHitEnemy, { reachOverride, widthOverride } = {}) {
     if (firewaiting) return;
+    playSwing(swordState.kills);
     const st = swordState.getStats();
     const perpDir = vec2(-aimDir.y, aimDir.x);
     const curSwingDir = swingDir;
@@ -810,7 +1175,7 @@ function attachEverythingSword(
     const slashW = widthOverride ?? st.swingWidth;
 
     spawnSwingArcParticles(
-      player.pos.add(aimDir.scale(28 * hiltScale)),
+      player.pos.add(aimDir.scale(24 * hiltScale)),
       aimDir,
       totalReach,
       slashW,
@@ -839,12 +1204,9 @@ function attachEverythingSword(
 
   function updateAim(aimDir) {
     const facingLeft = aimDir.x < 0;
-    weaponRig.scale.y = facingLeft ? -1 : 1;
+    weaponRig.scale.x = rigBaseScale;
+    weaponRig.scale.y = (facingLeft ? -1 : 1) * rigBaseScale;
     weaponRig.angle = aimDir.angle() + (facingLeft ? -swingTilt : swingTilt);
-  }
-
-  function setRigScale(s) {
-    weaponRig.scale.x = s;
   }
 
   return {
@@ -852,25 +1214,26 @@ function attachEverythingSword(
     updateAim,
     absorbKill,
     absorbCustomChunk,
-    setRigScale,
     weaponRig,
   };
 }
 
-// Helper to spawn a wall-mounted torch with warm light_glow
+// Helper to spawn a smaller wall-mounted torch with warm light_glow
+
 function addWallTorch(x, y, onLeftWall = false) {
   const torchObj = add([
     sprite("torch", { flipX: onLeftWall }),
     pos(x, y),
     anchor(onLeftWall ? "left" : "right"),
-    scale(0.85),
+    scale(0.58),
     z(-2),
   ]);
   attachLightGlow(torchObj, {
-    glowScale: 0.58,
-    tint: [255, 185, 95],
-    alpha: 0.34,
-    offset: vec2(onLeftWall ? 34 : -34, -14),
+    glowScale: 0.9,
+    tint: [255, 175, 80],
+    alpha: 0.42,
+    flicker: true,
+    offset: vec2(onLeftWall ? 22 : -22, -10),
   });
   return torchObj;
 }
@@ -909,7 +1272,7 @@ function fillTiledGround(
 function createRoomArena(
   customCamScale = CONFIG.camScale,
   roomDims = CONFIG.room,
-  { torchOffsets = [-220, 220] } = {},
+  { torchOffsets = [-145, 145] } = {},
 ) {
   const roomCenter = center();
   const halfW = roomDims.w / 2;
@@ -933,7 +1296,7 @@ function createRoomArena(
     z(-20),
   ]);
 
-  // Hand-drawn dungeon floor rendered as overlapping 128px tiles (each tile gets z(-10))
+  // Hand-drawn dungeon floor rendered as overlapping 128px tiles
   fillTiledGround(
     "dungeon_floor_tile",
     roomCenter,
@@ -944,19 +1307,46 @@ function createRoomArena(
   );
 
   // Upright floor crack decals
-  const crackCount = Math.max(4, Math.round((roomDims.w * roomDims.h) / 210000));
+  const crackCount = Math.max(3, Math.round((roomDims.w * roomDims.h) / 180000));
   for (let i = 0; i < crackCount; i++) {
     add([
       sprite("floor_crack"),
-      pos(rand(leftX + 120, rightX - 120), rand(topY + 120, botY - 120)),
+      pos(rand(leftX + 110, rightX - 110), rand(topY + 110, botY - 110)),
       anchor("center"),
       scale(rand(0.65, 0.95)),
       opacity(0.65),
       z(-9),
     ]);
   }
+// Floating dust motes illuminated in the dungeon air
+  for (let i = 0; i < 22; i++) {
+    const startX = rand(leftX + 80, rightX - 80);
+    const startY = rand(topY + 80, botY - 80);
+    const driftSpeed = rand(8, 18);
+    const swayPhase = rand(0, 10);
+    const baseOp = rand(0.22, 0.55);
 
-  // Draws dungeon_wall_tile in 128px segments with z(-5) so doors (-3) & torches (-2) sit on top
+    add([
+      circle(rand(1.5, 3)),
+      pos(startX, startY),
+      color(255, 232, 175),
+      opacity(baseOp),
+      z(12),
+      {
+        update() {
+          this.pos.y -= driftSpeed * dt();
+          this.pos.x += Math.sin(time() * 1.6 + swayPhase) * 10 * dt();
+          this.opacity =
+            baseOp * (0.65 + 0.35 * Math.sin(time() * 2.4 + swayPhase));
+          if (this.pos.y < topY + 64) {
+            this.pos.y = botY - 64;
+            this.pos.x = rand(leftX + 80, rightX - 80);
+          }
+        },
+      },
+    ]);
+  }
+  // Draws dungeon_wall_tile in exact 128px segments
   function addWall(x, y, w, h, { rot = 0, mirrorX = false } = {}) {
     const isHorizontal = rot === 90 || rot === -90;
     const wall = add([
@@ -971,7 +1361,7 @@ function createRoomArena(
 
     const span = isHorizontal ? w : h;
     const tileSize = roomDims.wallThick;
-    const count = Math.ceil(span / tileSize);
+    const count = Math.max(1, Math.round(span / tileSize));
     const step = span / count;
     const startOffset = -span / 2 + step / 2;
 
@@ -980,7 +1370,7 @@ function createRoomArena(
       wall.add([
         sprite("dungeon_wall_tile", {
           width: tileSize,
-          height: Math.ceil(step) + 2,
+          height: Math.ceil(step) + 1,
         }),
         pos(isHorizontal ? offset : 0, isHorizontal ? 0 : offset),
         anchor("center"),
@@ -991,18 +1381,33 @@ function createRoomArena(
     }
   }
 
-  // Top & bottom span the inner brick frame (+32px); left & right fit cleanly between them
-  addWall(roomCenter.x, topY, roomDims.w + 32, roomDims.wallThick, { rot: 90 });
-  addWall(roomCenter.x, botY, roomDims.w + 32, roomDims.wallThick, { rot: -90 });
-  addWall(leftX, roomCenter.y, roomDims.wallThick, roomDims.h - roomDims.wallThick, {
-    rot: 0,
-    mirrorX: false,
-  });
-  addWall(rightX, roomCenter.y, roomDims.wallThick, roomDims.h - roomDims.wallThick, {
-    rot: 0,
-    mirrorX: true,
-  });
+// Straight wall segments fitted cleanly between the 4 corner tiles
+  const t = roomDims.wallThick;
+  addWall(roomCenter.x, topY, roomDims.w - t, t, { rot: 90 });
+  addWall(roomCenter.x, botY, roomDims.w - t, t, { rot: -90 });
+  addWall(leftX, roomCenter.y, t, roomDims.h - t, { rot: 0, mirrorX: false });
+  addWall(rightX, roomCenter.y, t, roomDims.h - t, { rot: 0, mirrorX: true });
 
+  // 4 Corner Wall Tiles: +8px (outset = 4) compensates for the outer margin in
+  // dungeon_corner_tile.png while keeping the inner floor corner locked at ±64.
+  const outset = 4;
+  const cornerSize = t + outset * 2;
+  const cornerDefs = [
+    { x: leftX - outset, y: topY - outset, angle: 0 },     // Top-Left
+    { x: rightX + outset, y: topY - outset, angle: 90 },   // Top-Right
+    { x: leftX - outset, y: botY + outset, angle: -90 },   // Bottom-Left
+    { x: rightX + outset, y: botY + outset, angle: 180 },  // Bottom-Right
+  ];
+
+  for (const c of cornerDefs) {
+    add([
+      sprite("dungeon_corner_tile", { width: cornerSize, height: cornerSize }),
+      pos(c.x, c.y),
+      anchor("center"),
+      rotate(c.angle),
+      z(-4),
+    ]);
+  }
   // Wall-mounted torches flush on the inner wall line
   const innerLeftX = leftX + roomDims.wallThick / 2;
   const innerRightX = rightX - roomDims.wallThick / 2;
@@ -1119,7 +1524,7 @@ function spawnDoorArrow(player, targetPos) {
 // Floor WASD + drawn mouse_click.png guide inside Room 1
 function addControlsFloorGuide(roomCenter, botY) {
   const keyTiles = {};
-  const wasdBase = vec2(roomCenter.x - 240, botY - 135);
+  const wasdBase = vec2(roomCenter.x - 195, botY - 125);
   const keyDefs = [
     { key: "w", label: "W", offset: vec2(0, -56) },
     { key: "a", label: "A", offset: vec2(-56, 0) },
@@ -1147,29 +1552,29 @@ function addControlsFloorGuide(roomCenter, botY) {
   }
 
   add([
-    text("WASD to Move", { size: 24 }),
+    text("WASD to Move", { size: 22 }),
     color(70, 62, 54),
-    pos(wasdBase.x, wasdBase.y + 52),
+    pos(wasdBase.x, wasdBase.y + 48),
     anchor("center"),
     wiggle(0.5),
     z(-7),
   ]);
 
-  const clickBase = vec2(roomCenter.x + 240, botY - 155);
+  const clickBase = vec2(roomCenter.x + 195, botY - 140);
   const mouseSprite = add([
     sprite("mouse_click"),
     pos(clickBase),
     anchor("center"),
-    scale(0.8),
+    scale(0.75),
     rotate(),
     spriteWiggle(0.35, 8),
     z(-7),
   ]);
 
   add([
-    text("Left-Click to Attack", { size: 24 }),
+    text("Left-Click to Attack", { size: 22 }),
     color(70, 62, 54),
-    pos(clickBase.x, clickBase.y + 72),
+    pos(clickBase.x, clickBase.y + 66),
     anchor("center"),
     wiggle(0.5),
     z(-7),
@@ -1185,10 +1590,10 @@ function addControlsFloorGuide(roomCenter, botY) {
     },
     flashClick() {
       if (!mouseSprite.exists()) return;
-      mouseSprite.scale = vec2(0.92);
+      mouseSprite.scale = vec2(0.88);
       wait(0.14, () => {
         if (mouseSprite.exists()) {
-          mouseSprite.scale = vec2(0.8);
+          mouseSprite.scale = vec2(0.75);
         }
       });
     },
@@ -1387,11 +1792,13 @@ const FINAL_SWORD_ROOM_EXTRA_WAVES = [30, 38];
 // STARTER MENU (LEFT-ALIGNED UI + KAPLAY BADGE)
 // ==========================================
 scene("menu", () => {
+  ATMOSPHERE.vignette = 0.22;
+  ATMOSPHERE.warmth = 0.15;
+  ATMOSPHERE.grain = 0.022;
   setCursor("none");
   setCamScale(1);
   setCamPos(center());
 
-  // Placeholder right-side illustration frame until menu_bg.png is drawn
   add([
     rect(680, 500, { radius: 14 }),
     pos(width() - 390, height() / 2 - 25),
@@ -1410,7 +1817,6 @@ scene("menu", () => {
     z(-4),
   ]);
 
-  // Left-aligned title & action buttons
   const leftMargin = 86;
 
   add([
@@ -1429,7 +1835,7 @@ scene("menu", () => {
     wiggle(0.6),
   ]);
 
-  makeButton({
+makeButton({
     label: "Enter Dungeon",
     textSize: 28,
     w: 250,
@@ -1437,10 +1843,9 @@ scene("menu", () => {
     position: vec2(leftMargin + 125, 455),
     baseColor: rgb(252, 248, 238),
     hoverColor: rgb(220, 242, 225),
-    onClick: () => go("introCutscene"),
+    onClick: () => transitionTo("introCutscene"),
   });
 
-  // Bottom-right "Made with" + kaplay.png badge
   const targetLogoH = 46;
   const madeWithText = add([
     text("Made with", { size: 22 }),
@@ -1526,14 +1931,15 @@ scene("introCutscene", () => {
     anchor("center"),
   ]);
 
-  function advancePanel() {
+function advancePanel() {
+    if (isTransitioning) return;
     panelIdx += 1;
     if (panelIdx < panels.length) {
       titleLabel.text = panels[panelIdx].title;
       captionLabel.text = panels[panelIdx].caption;
       progressLabel.text = `Panel ${panelIdx + 1} / ${panels.length}  (Click or press Space)`;
     } else {
-      go("dungeon", { roomIndex: 0, hp: CONFIG.player.maxHp });
+      transitionTo("dungeon", { roomIndex: 0, hp: CONFIG.player.maxHp });
     }
   }
 
@@ -1563,26 +1969,28 @@ scene(
     nextParams = {},
     swordState = null,
     weaponless = false,
+    transformed = false,
   } = {}) => {
     const { player: pCfg, corridor: cCfg } = CONFIG;
     const zoomOut = swordState
-      ? Math.min(0.52, swordState.kills * 0.0025)
+      ? Math.min(0.45, swordState.kills * 0.0025)
       : 0;
     const { roomCenter, topY, botY, getClampedCamPos } = createRoomArena(
       CONFIG.camScale - zoomOut,
       cCfg,
-      { torchOffsets: [-340, -115, 115, 340] },
+      { torchOffsets: [-180, 0, 180] },
     );
 
     addDungeonDarknessOverlay(0.24);
+    const pauseCtrl = setupPauseMenu();
 
-    const topDoor = createTopDoorway(
+const topDoor = createTopDoorway(
       roomCenter,
       topY,
       cCfg.wallThick,
       doorHint,
       () => {
-        go(nextScene, nextParams);
+        transitionTo(nextScene, nextParams);
       },
     );
 
@@ -1612,10 +2020,15 @@ scene(
       createWeaponCycleHud();
     }
 
-    const player = createPlayer(vec2(roomCenter.x, botY - 110), 1, [
-      area({ shape: new Circle(vec2(0), pCfg.radius / pCfg.spriteScale) }),
-      body(),
-    ]);
+    const player = createPlayer(
+      vec2(roomCenter.x, botY - 105),
+      1,
+      [
+        area({ shape: new Circle(vec2(0), pCfg.radius / pCfg.spriteScale) }),
+        body(),
+      ],
+      { transformed: transformed || Boolean(swordState) },
+    );
 
     attachLightGlow(player, {
       glowScale: 1.05,
@@ -1649,15 +2062,15 @@ scene(
     addPointer("sword");
     setCursor("none");
 
-    onKeyPress("escape", () => go("menu"));
-
     onMousePress("left", () => {
+      if (pauseCtrl.isPaused()) return;
       if (sword) {
         sword.swing(getAimDir(), () => {});
       }
     });
 
     onUpdate(() => {
+      if (pauseCtrl.isPaused() || isTransitioning) return;
       const aimDir = getAimDir();
       player.flipX = aimDir.x < 0;
 
@@ -1690,7 +2103,7 @@ scene(
 );
 
 // ==========================================
-// ACT 1: NORMAL WEAPON CYCLE ROOMS
+// ACT 1: NORMAL WEAPON CYCLE ROOMS (player_normal)
 // ==========================================
 scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
   const { room: rCfg, player: pCfg, enemy: eCfg } = CONFIG;
@@ -1698,6 +2111,9 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
     createRoomArena();
 
   addDungeonDarknessOverlay(0.22);
+  const pauseCtrl = setupPauseMenu(() =>
+    transitionTo("dungeon", { roomIndex, hp: CONFIG.player.maxHp }, 0.45, 0.4),
+  );
 
   let cycleIdx = 0;
   let usesLeft = WEAPON_CYCLE[0].count;
@@ -1856,9 +2272,10 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
     }
   }
 
-  function performCycleAttack() {
+function performCycleAttack() {
     const w = currentWeapon();
     firewaiting = true;
+    playCycleWeaponAttack(w.id);
 
     if (w.type === "projectile") {
       fireProjectile(w);
@@ -1882,14 +2299,14 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
     }
   }
 
-  function damagePlayer(amount) {
-    if (invulnTimer > 0) return;
+function damagePlayer(amount) {
+    if (invulnTimer > 0 || isTransitioning) return;
     player.hp = Math.max(0, player.hp - amount);
     invulnTimer = pCfg.invulnDuration;
     shake(4.5);
 
     if (player.hp <= 0) {
-      go("gameover", {
+      transitionTo("gameover", {
         stageName: "Dungeon",
         retryScene: "dungeon",
         retryParams: {
@@ -1899,15 +2316,14 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
       });
     }
   }
-
   function spawnRoomEnemies(count) {
     for (let i = 0; i < count; i++) {
       const archetype = choose(DUNGEON_ENEMY_POOL);
       const enemyScale = archetype.scale ?? 0.55;
       const enemyRad = eCfg.radius;
       const spawnPos = vec2(
-        rand(leftX + 100, rightX - 100),
-        rand(topY + 100, roomCenter.y - 40),
+        rand(leftX + 110, rightX - 110),
+        rand(topY + 110, roomCenter.y - 20),
       );
       const enemy = add([
         sprite(archetype.sprite),
@@ -1935,22 +2351,23 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
         },
       ]);
       enemy.onDeath(() => {
+        playEnemyDeath();
         destroy(enemy);
         checkRoomCleared();
       });
     }
   }
 
-  function advanceToNextRoom() {
+function advanceToNextRoom() {
     const nextRoom = roomIndex + 1;
     if (nextRoom < ROOM_WAVES.length) {
-      go("corridor", {
+      transitionTo("corridor", {
         doorHint: "^",
         nextScene: "dungeon",
         nextParams: { roomIndex: nextRoom, hp: player.hp },
       });
     } else {
-      go("corridor", {
+      transitionTo("corridor", {
         doorHint: "^",
         nextScene: "pedestalRoom",
       });
@@ -1991,12 +2408,17 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
     });
   }
 
-  const player = createPlayer(vec2(roomCenter.x, botY - 110), 1, [
-    area({ shape: new Circle(vec2(0), pCfg.radius / pCfg.spriteScale) }),
-    body(),
-    health(hp),
-    opacity(1),
-  ]);
+  const player = createPlayer(
+    vec2(roomCenter.x, botY - 105),
+    1,
+    [
+      area({ shape: new Circle(vec2(0), pCfg.radius / pCfg.spriteScale) }),
+      body(),
+      health(hp),
+      opacity(1),
+    ],
+    { transformed: false },
+  );
 
   attachLightGlow(player, {
     glowScale: 1.1,
@@ -2019,9 +2441,8 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
   addPointer("sword");
   setCursor("none");
 
-  onKeyPress("escape", () => go("menu"));
-
   onMousePress("left", () => {
+    if (pauseCtrl.isPaused()) return;
     if (controlsGuide) controlsGuide.flashClick();
     if (swapping) return;
     if (!firewaiting) {
@@ -2030,6 +2451,7 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
   });
 
   onUpdate("enemy", (enemy) => {
+    if (pauseCtrl.isPaused()) return;
     const kb = enemy.knockback;
     const diff = player.pos.sub(enemy.pos);
     const distSq = diff.slen();
@@ -2046,6 +2468,7 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
   });
 
   onUpdate(() => {
+    if (pauseCtrl.isPaused() || isTransitioning) return;
     if (controlsGuide) controlsGuide.updateKeys();
 
     const aimDir = getAimDir();
@@ -2119,11 +2542,12 @@ scene("pedestalRoom", () => {
   let grabbed = false;
 
   addDungeonDarknessOverlay(0.28);
+  const pauseCtrl = setupPauseMenu();
 
   const pedestal = add([
     sprite("pedestal"),
     scale(0.85),
-    pos(roomCenter.x, roomCenter.y - 60),
+    pos(roomCenter.x, roomCenter.y - 45),
     anchor("center"),
     area(),
     body({ isStatic: true }),
@@ -2150,15 +2574,20 @@ scene("pedestalRoom", () => {
   add([
     text('"THE ONLY WEAPON"', { size: 34 }),
     color(BLACK),
-    pos(roomCenter.x, roomCenter.y - 145),
+    pos(roomCenter.x, roomCenter.y - 125),
     anchor("center"),
     wiggle(1.0),
   ]);
 
-  const player = createPlayer(vec2(roomCenter.x, botY - 120), 1, [
-    area({ shape: new Circle(vec2(0), pCfg.radius / pCfg.spriteScale) }),
-    body(),
-  ]);
+  const player = createPlayer(
+    vec2(roomCenter.x, botY - 105),
+    1,
+    [
+      area({ shape: new Circle(vec2(0), pCfg.radius / pCfg.spriteScale) }),
+      body(),
+    ],
+    { transformed: false },
+  );
 
   attachLightGlow(player, {
     glowScale: 1.05,
@@ -2170,11 +2599,10 @@ scene("pedestalRoom", () => {
   addPointer("sword");
   setCursor("none");
 
-  onKeyPress("escape", () => go("menu"));
-
   player.onCollide("pedestal", () => {
     if (grabbed) return;
     grabbed = true;
+    playGetSword();
     destroy(hilt);
     shake(4);
 
@@ -2199,6 +2627,7 @@ scene("pedestalRoom", () => {
   });
 
   onUpdate(() => {
+    if (pauseCtrl.isPaused()) return;
     setCamPos(
       getCamPos().lerp(getClampedCamPos(player.pos), CONFIG.camSpeed * dt()),
     );
@@ -2225,7 +2654,7 @@ scene("pedestalRoom", () => {
 });
 
 // ==========================================
-// ACT 2: WEAPONLESS AMBUSH (ONE-SHOT)
+// ACT 2: WEAPONLESS AMBUSH (ONE-SHOT -> TRANSFORMS PLAYER)
 // ==========================================
 scene("ambushRoom", () => {
   const { player: pCfg, enemy: eCfg } = CONFIG;
@@ -2233,6 +2662,7 @@ scene("ambushRoom", () => {
     createRoomArena();
 
   addDungeonDarknessOverlay(0.24);
+  const pauseCtrl = setupPauseMenu();
 
   let caught = false;
   let lastClickAlert = -10;
@@ -2246,10 +2676,15 @@ scene("ambushRoom", () => {
     wiggle(0.8),
   ]);
 
-  const player = createPlayer(vec2(roomCenter.x, botY - 120), 1, [
-    area({ shape: new Circle(vec2(0), pCfg.radius / pCfg.spriteScale) }),
-    body(),
-  ]);
+  const player = createPlayer(
+    vec2(roomCenter.x, botY - 105),
+    1,
+    [
+      area({ shape: new Circle(vec2(0), pCfg.radius / pCfg.spriteScale) }),
+      body(),
+    ],
+    { transformed: false },
+  );
 
   attachLightGlow(player, {
     glowScale: 1.05,
@@ -2263,8 +2698,8 @@ scene("ambushRoom", () => {
     const archetype = choose(DUNGEON_ENEMY_POOL);
     const enemyScale = archetype.scale ?? 0.55;
     const spawnPos = vec2(
-      rand(leftX + 100, rightX - 100),
-      rand(topY + 100, roomCenter.y - 60),
+      rand(leftX + 110, rightX - 110),
+      rand(topY + 110, roomCenter.y - 30),
     );
     add([
       sprite(archetype.sprite),
@@ -2288,10 +2723,8 @@ scene("ambushRoom", () => {
   addPointer("sword");
   setCursor("none");
 
-  onKeyPress("escape", () => go("menu"));
-
   onMousePress("left", () => {
-    if (caught) return;
+    if (pauseCtrl.isPaused() || caught) return;
     if (time() - lastClickAlert < 0.45) return;
     lastClickAlert = time();
 
@@ -2314,7 +2747,7 @@ scene("ambushRoom", () => {
   });
 
   onUpdate("enemy", (enemy) => {
-    if (caught) return;
+    if (pauseCtrl.isPaused() || caught) return;
     const diff = player.pos.sub(enemy.pos);
     const distSq = diff.slen();
     const contactDist = (enemy.hitRadius ?? eCfg.radius) + pCfg.radius;
@@ -2326,6 +2759,7 @@ scene("ambushRoom", () => {
 
     if (distSq <= contactDist * contactDist) {
       caught = true;
+      playPlayerDeath({ isAmbush: true });
       shake(10);
       flashTint(player, rgb(255, 60, 60), 0.3);
 
@@ -2348,6 +2782,7 @@ scene("ambushRoom", () => {
   });
 
   onUpdate(() => {
+    if (pauseCtrl.isPaused()) return;
     setCamPos(
       getCamPos().lerp(getClampedCamPos(player.pos), CONFIG.camSpeed * dt()),
     );
@@ -2413,9 +2848,9 @@ scene("bagCutscene", () => {
     wiggle(0.5),
   ]);
 
-  function launchSwordAct() {
+function launchSwordAct() {
     const swordState = createInitialSwordState();
-    go("corridor", {
+    transitionTo("corridor", {
       doorHint: "^",
       nextScene: "everythingSword",
       nextParams: {
@@ -2426,6 +2861,7 @@ scene("bagCutscene", () => {
         junkPool: DUNGEON_SWORD_JUNK_POOL,
       },
       swordState,
+      transformed: true,
     });
   }
 
@@ -2445,7 +2881,7 @@ scene("bagCutscene", () => {
 });
 
 // ==========================================
-// ACT 4: THE EVERYTHING SWORD (GROWS ON EVERY KILL)
+// ACT 4: THE EVERYTHING SWORD (player_transformed)
 // ==========================================
 scene(
   "everythingSword",
@@ -2470,6 +2906,20 @@ scene(
     addDungeonDarknessOverlay(0.2);
 
     const stageStartSwordState = cloneSwordState(swordState);
+    const pauseCtrl = setupPauseMenu(() =>
+      transitionTo(
+        "everythingSword",
+        {
+          roomIndex,
+          hp: CONFIG.player.maxHp,
+          swordState: cloneSwordState(stageStartSwordState),
+          enemyPool,
+          junkPool,
+        },
+        0.45,
+        0.4,
+      ),
+    );
 
     const isFinalSwordRoom = roomIndex === SWORD_ROOM_WAVES.length - 1;
 
@@ -2486,7 +2936,7 @@ scene(
     );
 
     function updateDynamicCamZoom() {
-      const zoomOut = Math.min(0.52, swordState.kills * 0.0025);
+      const zoomOut = Math.min(0.45, swordState.kills * 0.0025);
       setArenaCamScale(CONFIG.camScale - zoomOut);
     }
     updateDynamicCamZoom();
@@ -2506,12 +2956,17 @@ scene(
     }
     refreshSwordHud();
 
-    const player = createPlayer(vec2(roomCenter.x, botY - 120), 1, [
-      area({ shape: new Circle(vec2(0), pCfg.radius / pCfg.spriteScale) }),
-      body(),
-      health(hp),
-      opacity(1),
-    ]);
+    const player = createPlayer(
+      vec2(roomCenter.x, botY - 105),
+      1,
+      [
+        area({ shape: new Circle(vec2(0), pCfg.radius / pCfg.spriteScale) }),
+        body(),
+        health(hp),
+        opacity(1),
+      ],
+      { transformed: true },
+    );
 
     attachLightGlow(player, {
       glowScale: 1.15,
@@ -2543,14 +2998,14 @@ scene(
       }
     }
 
-    function damagePlayer(amount) {
-      if (invulnTimer > 0) return;
+function damagePlayer(amount) {
+      if (invulnTimer > 0 || isTransitioning) return;
       player.hp = Math.max(0, player.hp - amount);
       invulnTimer = pCfg.invulnDuration;
       shake(4.5);
 
       if (player.hp <= 0) {
-        go("gameover", {
+        transitionTo("gameover", {
           stageName: "Dungeon",
           retryScene: "everythingSword",
           retryParams: {
@@ -2563,21 +3018,20 @@ scene(
         });
       }
     }
-
     function spawnRoomEnemies(count, avoidPlayer = false) {
       for (let i = 0; i < count; i++) {
         let spawnPos = vec2(
-          rand(leftX + 100, rightX - 100),
-          rand(topY + 100, roomCenter.y - 20),
+          rand(leftX + 110, rightX - 110),
+          rand(topY + 110, roomCenter.y - 20),
         );
 
         if (avoidPlayer) {
           for (let attempt = 0; attempt < 12; attempt++) {
             const candidate = vec2(
-              rand(leftX + 100, rightX - 100),
-              rand(topY + 100, botY - 100),
+              rand(leftX + 110, rightX - 110),
+              rand(topY + 110, botY - 110),
             );
-            if (candidate.sdist(player.pos) >= 240 ** 2) {
+            if (candidate.sdist(player.pos) >= 195 ** 2) {
               spawnPos = candidate;
               break;
             }
@@ -2610,6 +3064,7 @@ scene(
           },
         ]);
         enemy.onDeath(() => {
+          playEnemyDeath();
           const deathPos = enemy.pos.clone();
           const absorbedArchetype = enemy.archetype;
           destroy(enemy);
@@ -2619,10 +3074,10 @@ scene(
       }
     }
 
-    function advanceToNextSwordRoom() {
+function advanceToNextSwordRoom() {
       const nextRoom = roomIndex + 1;
       if (nextRoom < SWORD_ROOM_WAVES.length) {
-        go("corridor", {
+        transitionTo("corridor", {
           doorHint: "^",
           nextScene: "everythingSword",
           nextParams: {
@@ -2633,27 +3088,26 @@ scene(
             junkPool,
           },
           swordState,
+          transformed: true,
         });
       } else {
-        go("corridor", {
+        transitionTo("corridor", {
           doorHint: "^",
           nextScene: "bossRoom",
           nextParams: { swordState },
           swordState,
+          transformed: true,
         });
       }
     }
-
     function unlockSwordRoomDoor() {
       destroy(lockedDoorVisual);
-      const nextLabel =
-        roomIndex + 1 < SWORD_ROOM_WAVES.length ? "^" : "^";
 
       exitDoor = createTopDoorway(
         roomCenter,
         topY,
         rCfg.wallThick,
-        nextLabel,
+        "^",
         () => advanceToNextSwordRoom(),
       );
 
@@ -2732,13 +3186,13 @@ scene(
     addPointer("sword");
     setCursor("none");
 
-    onKeyPress("escape", () => go("menu"));
-
     onMousePress("left", () => {
+      if (pauseCtrl.isPaused()) return;
       sword.swing(getAimDir(), hitEnemy);
     });
 
     onUpdate("enemy", (enemy) => {
+      if (pauseCtrl.isPaused()) return;
       const kb = enemy.knockback;
       const diff = player.pos.sub(enemy.pos);
       const distSq = diff.slen();
@@ -2755,6 +3209,7 @@ scene(
     });
 
     onUpdate(() => {
+      if (pauseCtrl.isPaused()) return;
       const aimDir = getAimDir();
       player.flipX = aimDir.x < 0;
       sword.updateAim(aimDir);
@@ -2791,14 +3246,14 @@ scene(
 );
 
 // ==========================================
-// ACT 5: BOSS ROOM (2X BIGGER FINAL GOBLIN -> OPENS EXIT OUTSIDE)
+// ACT 5: BOSS ROOM (SMALLER FINAL GOBLIN)
 // ==========================================
 scene("bossRoom", ({ swordState = createInitialSwordState() } = {}) => {
   const { room: rCfg, player: pCfg } = CONFIG;
-  // Zoomed out quite a bit so the giant boss and sword fit comfortably
-  const { roomCenter, topY, botY, getClampedCamPos } = createRoomArena(0.72);
+  const { roomCenter, topY, botY, getClampedCamPos } = createRoomArena(1.0);
 
   addDungeonDarknessOverlay(0.24);
+  const pauseCtrl = setupPauseMenu();
 
   let bossDefeated = false;
   let exitDoor = null;
@@ -2818,35 +3273,39 @@ scene("bossRoom", ({ swordState = createInitialSwordState() } = {}) => {
     wiggle(0.8),
   ]);
 
-  // The Final Goblin boss (2x bigger!)
   const boss = add([
     sprite("final_goblin"),
-    scale(2.0),
-    pos(roomCenter.x, roomCenter.y - 125),
+    scale(1.15),
+    pos(roomCenter.x, roomCenter.y - 80),
     anchor("center"),
-    area({ shape: new Circle(vec2(0), 105) }),
+    area({ shape: new Circle(vec2(0), 95) }),
     body({ isStatic: true }),
     rotate(),
     spriteWiggle(1.5, 6),
     z(-1),
     "enemy",
     {
-      hitRadius: 215,
+      hitRadius: 120,
     },
   ]);
 
   const bossLabel = add([
-    text("THE FINAL GOBLIN", { size: 42 }),
+    text("THE FINAL GOBLIN", { size: 32 }),
     color(BLACK),
-    pos(boss.pos.x, boss.pos.y - 265),
+    pos(boss.pos.x, boss.pos.y - 150),
     anchor("center"),
     wiggle(1.1),
   ]);
 
-  const player = createPlayer(vec2(roomCenter.x, botY - 120), 1, [
-    area({ shape: new Circle(vec2(0), pCfg.radius / pCfg.spriteScale) }),
-    body(),
-  ]);
+  const player = createPlayer(
+    vec2(roomCenter.x, botY - 105),
+    1,
+    [
+      area({ shape: new Circle(vec2(0), pCfg.radius / pCfg.spriteScale) }),
+      body(),
+    ],
+    { transformed: true },
+  );
 
   attachLightGlow(player, {
     glowScale: 1.1,
@@ -2866,14 +3325,14 @@ scene("bossRoom", ({ swordState = createInitialSwordState() } = {}) => {
   addPointer("sword");
   setCursor("none");
 
-  onKeyPress("escape", () => go("menu"));
-
   onMousePress("left", () => {
+    if (pauseCtrl.isPaused()) return;
     sword.swing(getAimDir(), (enemy) => {
       if (bossDefeated || enemy !== boss) return;
       bossDefeated = true;
 
       const bossPos = boss.pos.clone();
+      playEnemyDeath({ isBoss: true });
       shake(8);
       destroy(bossLabel);
       destroy(boss);
@@ -2883,13 +3342,13 @@ scene("bossRoom", ({ swordState = createInitialSwordState() } = {}) => {
         {
           name: "THE FINAL GOBLIN",
           sprite: "final_goblin",
-          scale: 0.48,
+          scale: 0.44,
         },
         34,
       );
 
       add([
-        text("ONE-SHOTTED!", { size: 54 }),
+        text("ONE-SHOTTED!", { size: 50 }),
         color(200, 35, 35),
         pos(bossPos.x, bossPos.y - 20),
         anchor("center"),
@@ -2904,7 +3363,7 @@ scene("bossRoom", ({ swordState = createInitialSwordState() } = {}) => {
         rCfg.wallThick,
         "^",
         () => {
-          go("outsideDungeon", { swordState });
+          transitionTo("outsideDungeon", { swordState });
         },
       );
 
@@ -2924,6 +3383,7 @@ scene("bossRoom", ({ swordState = createInitialSwordState() } = {}) => {
   });
 
   onUpdate(() => {
+    if (pauseCtrl.isPaused()) return;
     const aimDir = getAimDir();
     player.flipX = aimDir.x < 0;
     sword.updateAim(aimDir);
@@ -2952,36 +3412,40 @@ scene("bossRoom", ({ swordState = createInitialSwordState() } = {}) => {
 });
 
 // ==========================================
-// ACT 6: OUTSIDE THE DUNGEON (SWIPE THE WHOLE DUNGEON)
-// ==========================================
-// ==========================================
-// ACT 6: OUTSIDE THE DUNGEON (SWIPE DUNGEON FIRST -> THEN TREES & ROCKS)
+// ACT 6: OUTSIDE THE DUNGEON (ANT-SIZED PLAYER + FULL-SIZED SWORD)
 // ==========================================
 scene("outsideDungeon", ({ swordState = createInitialSwordState() } = {}) => {
   const { player: pCfg } = CONFIG;
-  setCamScale(0.95);
-
-  const bounds = {
-    minX: center().x - 760,
-    maxX: center().x + 760,
-    minY: center().y - 460,
-    maxY: center().y + 420,
-  };
-
-  fillTiledGround("grass_tile", center(), 3400, 2400, 128, -20);
-
-  for (let i = 0; i < 42; i++) {
-    add([
-      sprite("grass_tuft"),
-      pos(center().x + rand(-880, 880), center().y + rand(-560, 560)),
-      anchor("center"),
-      scale(rand(0.65, 0.95)),
-      z(-15),
-    ]);
-  }
+  ATMOSPHERE.vignette = 0.22;
+  ATMOSPHERE.warmth = 0.15;
+  ATMOSPHERE.grain = 0.022;
+  setCamScale(1);
+  const pauseCtrl = setupPauseMenu();
 
   let dungeonSwiped = false;
   let propsRemaining = 0;
+
+  const bounds = {
+    minX: center().x - 620,
+    maxX: center().x + 620,
+    minY: center().y - 340,
+    maxY: center().y + 340,
+  };
+
+  fillTiledGround("grass_tile", center(), 2600, 1800, 128, -20);
+
+  for (let i = 0; i < 18; i++) {
+    add([
+      sprite("grass_tuft"),
+      pos(
+        rand(bounds.minX - 150, bounds.maxX + 150),
+        rand(bounds.minY - 150, bounds.maxY + 150),
+      ),
+      anchor("center"),
+      scale(rand(0.55, 0.85)),
+      z(-18),
+    ]);
+  }
 
   const taskBanner = add([
     text("1. Swipe THE DUNGEON first!", { size: 30 }),
@@ -3066,13 +3530,18 @@ scene("outsideDungeon", ({ swordState = createInitialSwordState() } = {}) => {
     z(10),
   ]);
 
-  const player = createPlayer(vec2(center().x, center().y + 175), 1, [
-    area({ shape: new Circle(vec2(0), pCfg.radius / pCfg.spriteScale) }),
-    z(0),
-  ]);
+  const player = createPlayer(
+    vec2(center().x, center().y + 175),
+    0.45,
+    [z(0)],
+    { transformed: true, hopAmp: 4 },
+  );
 
   setCamPos(player.pos);
-  const sword = attachEverythingSword(player, swordState);
+  const sword = attachEverythingSword(player, swordState, {
+    hiltScale: 1,
+    anchorOffset: vec2(0, 4),
+  });
 
   function getAimDir() {
     const diff = toWorld(mousePos()).sub(player.pos);
@@ -3082,11 +3551,9 @@ scene("outsideDungeon", ({ swordState = createInitialSwordState() } = {}) => {
   addPointer("sword");
   setCursor("none");
 
-  onKeyPress("escape", () => go("menu"));
-
   onMousePress("left", () => {
+    if (pauseCtrl.isPaused()) return;
     sword.swing(getAimDir(), (target) => {
-      // Must swipe the dungeon first before trees & rocks
       if (!dungeonSwiped) {
         if (target !== dungeonObj) return;
         dungeonSwiped = true;
@@ -3131,7 +3598,7 @@ scene("outsideDungeon", ({ swordState = createInitialSwordState() } = {}) => {
           taskBanner.color = rgb(40, 140, 70);
           wait(0.65, () => {
             fadeToBlack(0.95, () => {
-              compressSwordTier(swordState, 0.32, 130);
+              compressSwordTier(swordState, 0.55, 165);
               go("cityTier", { swordState });
             });
           });
@@ -3141,6 +3608,7 @@ scene("outsideDungeon", ({ swordState = createInitialSwordState() } = {}) => {
   });
 
   onUpdate(() => {
+    if (pauseCtrl.isPaused()) return;
     const aimDir = getAimDir();
     player.flipX = aimDir.x < 0;
     sword.updateAim(aimDir);
@@ -3169,100 +3637,121 @@ scene("outsideDungeon", ({ swordState = createInitialSwordState() } = {}) => {
 });
 
 // ==========================================
-// ACT 7: CITY & MOUNTAIN TIER (SWIPE BUILDINGS -> SWIPE WHOLE MOUNTAIN)
+// ACT 7: CITY TIER (SKY-BLUE HORIZON BAR + SWIPE ALL BUILDINGS)
 // ==========================================
 scene("cityTier", ({ swordState = createInitialSwordState() } = {}) => {
   const { player: pCfg } = CONFIG;
-  setCamScale(0.95);
+  setCamScale(1.0);
+  const pauseCtrl = setupPauseMenu();
 
-  const bounds = {
-    minX: center().x - 860,
-    maxX: center().x + 860,
-    minY: center().y - 620,
-    maxY: center().y + 440,
-  };
+  const cityStartX = 240;
+  const cityEndX = 2850;
+  const roadY = center().y + 135;
+  const horizonY = 250;
 
-  // 1. Ground Layers
-  fillTiledGround(
-    "sidewalk_tile",
-    vec2(center().x, center().y + 180),
-    3600,
-    1500,
-    128,
-    -20,
-  );
-  fillTiledGround(
-    "mountain_ground_tile",
-    vec2(center().x, center().y - 620),
-    3600,
-    920,
-    128,
-    -19,
-  );
-
-  // 2. Scaled-Down City Roads & Crosswalk (64px tiles so crosswalk matches player/car scale)
-  const roadY = center().y + 150;
-  const roadX = center().x;
-  const roadTileSize = 64;
-
+  // 1a. Sky-Blue Bar above the city skyline
   add([
-    sprite("road_intersection_tile", {
-      width: roadTileSize + 2,
-      height: roadTileSize + 2,
-    }),
-    pos(roadX, roadY),
+    rect(4600, 700),
+    pos(1600, horizonY - 350),
     anchor("center"),
-    z(-17),
+    color(135, 198, 248),
+    z(-23),
   ]);
 
-  for (let i = 1; i <= 22; i++) {
-    for (const dirSign of [-1, 1]) {
-      add([
-        sprite("road_straight_tile", {
-          width: roadTileSize + 2,
-          height: roadTileSize + 2,
-        }),
-        pos(roadX + dirSign * i * roadTileSize, roadY),
-        anchor("center"),
-        z(-18),
-      ]);
-    }
-  }
+  // Crisp horizon line separating sky from city ground
+  add([
+    rect(4600, 3),
+    pos(1600, horizonY),
+    anchor("center"),
+    color(105, 150, 190),
+    z(-20),
+  ]);
 
-  for (const vOff of [-3, -2, -1, 1, 2, 3, 4, 5]) {
+  // 1b. Concrete city ground below the sky horizon
+  add([
+    rect(4600, 1400),
+    pos(1600, horizonY + 700),
+    anchor("center"),
+    color(192, 194, 198),
+    z(-22),
+  ]);
+
+  // Subtle concrete grid lines on the ground
+  for (let gx = -200; gx <= 3400; gx += 128) {
     add([
-      sprite("road_straight_tile", {
-        width: roadTileSize + 2,
-        height: roadTileSize + 2,
-      }),
-      pos(roadX, roadY + vOff * roadTileSize),
+      rect(2, 1400),
+      pos(gx, horizonY + 700),
       anchor("center"),
-      rotate(90),
-      z(-18),
+      color(165, 168, 174),
+      z(-21),
+    ]);
+  }
+  for (let gy = horizonY + 128; gy <= 1100; gy += 128) {
+    add([
+      rect(4600, 2),
+      pos(1600, gy),
+      anchor("center"),
+      color(165, 168, 174),
+      z(-21),
     ]);
   }
 
-  // 3. Streetlights & Traffic
-  for (const lx of [-540, -240, 240, 540]) {
+  // 2. Curb border (sidewalk_tile) along the road + Asphalt Road + Crosswalks
+  const tileSz = 76;
+  const crosswalkXs = [1080, 2140];
+
+  for (let rx = -152; rx <= 3344; rx += tileSz) {
+    const isCrosswalk = crosswalkXs.some((cx) => Math.abs(rx - cx) < tileSz * 0.5);
+
+    add([
+      sprite("sidewalk_tile", { width: tileSz + 2, height: tileSz + 2 }),
+      pos(rx, roadY - tileSz),
+      anchor("center"),
+      rotate(-90),
+      z(-19),
+    ]);
+
+    add([
+      sprite(isCrosswalk ? "road_intersection_tile" : "road_straight_tile", {
+        width: tileSz + 2,
+        height: tileSz + 2,
+      }),
+      pos(rx, roadY),
+      anchor("center"),
+      z(-18),
+    ]);
+
+    add([
+      sprite("sidewalk_tile", { width: tileSz + 2, height: tileSz + 2 }),
+      pos(rx, roadY + tileSz),
+      anchor("center"),
+      rotate(90),
+      z(-19),
+    ]);
+  }
+
+  // 3. Streetlights & Traffic along the avenue
+  for (let lx = 360; lx <= 2900; lx += 420) {
     add([
       sprite("streetlight"),
-      pos(center().x + lx, roadY - 52),
+      pos(lx, roadY - tileSz - 24),
       anchor("center"),
-      scale(0.62),
+      scale(0.55),
       z(-5),
     ]);
   }
 
   const trafficSpecs = [
-    { spr: "car", name: "Sedan", x: -460, yOff: -14, dir: 1, spd: 115, sc: 0.44 },
-    { spr: "truck", name: "Delivery Truck", x: 380, yOff: 14, dir: -1, spd: 90, sc: 0.48 },
-    { spr: "car", name: "Compact Car", x: 160, yOff: -14, dir: 1, spd: 130, sc: 0.42 },
+    { spr: "car", name: "Sedan", x: 520, yOff: -14, dir: 1, spd: 120, sc: 0.36 },
+    { spr: "truck", name: "Delivery Truck", x: 1450, yOff: 14, dir: -1, spd: 95, sc: 0.4 },
+    { spr: "car", name: "Compact Car", x: 2250, yOff: -14, dir: 1, spd: 135, sc: 0.34 },
+    { spr: "truck", name: "Cargo Truck", x: 2780, yOff: 14, dir: -1, spd: 90, sc: 0.4 },
   ];
 
   for (const v of trafficSpecs) {
     const veh = add([
       sprite(v.spr, { flipX: v.dir < 0 }),
-      pos(center().x + v.x, roadY + v.yOff),
+      pos(v.x, roadY + v.yOff),
       anchor("center"),
       scale(v.sc),
       rotate(),
@@ -3273,14 +3762,15 @@ scene("cityTier", ({ swordState = createInitialSwordState() } = {}) => {
       {
         bonusName: v.name,
         bonusSprite: v.spr,
-        bonusScale: v.sc * 0.48,
-        hitRadius: 34,
+        bonusScale: v.sc * 0.45,
+        hitRadius: 28,
         moveDir: v.dir,
         moveSpd: v.spd,
         update() {
+          if (pauseCtrl.isPaused()) return;
           this.pos.x += this.moveDir * this.moveSpd * dt();
-          if (this.pos.x > center().x + 950) this.pos.x = center().x - 950;
-          if (this.pos.x < center().x - 950) this.pos.x = center().x + 950;
+          if (this.pos.x > 3250) this.pos.x = -80;
+          if (this.pos.x < -80) this.pos.x = 3250;
         },
       },
     ]);
@@ -3289,12 +3779,12 @@ scene("cityTier", ({ swordState = createInitialSwordState() } = {}) => {
     }
   }
 
-  // 4. Stacked Multi-Part Buildings
-  let mountainAbsorbed = false;
+  // 4. Stacked Multi-Part Buildings jutting up into the blue sky
   let buildingsRemaining = 0;
+  let cityCleared = false;
 
   const taskBanner = add([
-    text("CITY SIZE! Swipe all the Buildings!", { size: 30 }),
+    text("CITY SIZE! Walk & Swipe all the Buildings!", { size: 30 }),
     color(BLACK),
     pos(24, 24),
     fixed(),
@@ -3303,25 +3793,25 @@ scene("cityTier", ({ swordState = createInitialSwordState() } = {}) => {
   ]);
 
   const buildingPlans = [
-    { offset: vec2(-520, 35), floors: 2 },
-    { offset: vec2(-340, 25), floors: 1 },
-    { offset: vec2(-170, 35), floors: 2 },
-    { offset: vec2(170, 35), floors: 1 },
-    { offset: vec2(340, 25), floors: 2 },
-    { offset: vec2(520, 35), floors: 1 },
-    { offset: vec2(-430, -145), floors: 2 },
-    { offset: vec2(-220, -155), floors: 1 },
-    { offset: vec2(220, -155), floors: 2 },
-    { offset: vec2(430, -145), floors: 1 },
+    { x: 480, y: roadY - 210, floors: 2 },
+    { x: 760, y: roadY - 195, floors: 1 },
+    { x: 1040, y: roadY - 220, floors: 3 },
+    { x: 1360, y: roadY - 195, floors: 1 },
+    { x: 1660, y: roadY - 215, floors: 2 },
+    { x: 1960, y: roadY - 200, floors: 1 },
+    { x: 2280, y: roadY - 225, floors: 3 },
+    { x: 2580, y: roadY - 205, floors: 2 },
+    { x: 880, y: roadY + 215, floors: 1 },
+    { x: 1840, y: roadY + 215, floors: 2 },
   ];
 
-  const bScale = 0.64;
+  const bScale = 0.62;
 
   for (const plan of buildingPlans) {
     buildingsRemaining += 1;
 
     const bld = add([
-      pos(center().add(plan.offset)),
+      pos(plan.x, plan.y),
       anchor("center"),
       rotate(),
       spriteWiggle(0.35, 8),
@@ -3331,9 +3821,9 @@ scene("cityTier", ({ swordState = createInitialSwordState() } = {}) => {
       {
         hitRadius: 68,
         bData: {
-          name: plan.floors >= 2 ? "High-Rise" : "City Building",
+          name: plan.floors >= 2 ? "Skyscraper" : "City Building",
           sprite: "building_roof_tile",
-          scale: 0.28,
+          scale: 0.24,
         },
       },
     ]);
@@ -3388,92 +3878,30 @@ scene("cityTier", ({ swordState = createInitialSwordState() } = {}) => {
     bld.hitRadius = Math.max(partW, totalH) * 0.48;
   }
 
-  // 5. Mountain Foothills Props & The Mountain Peak
-  const mountainProps = [
-    { spr: "pine_tree", name: "Mountain Pine", off: vec2(-360, -340), sc: 0.85 },
-    { spr: "pine_tree", name: "Mountain Pine", off: vec2(-230, -300), sc: 0.8 },
-    { spr: "pine_tree", name: "Mountain Pine", off: vec2(240, -305), sc: 0.85 },
-    { spr: "pine_tree", name: "Mountain Pine", off: vec2(370, -345), sc: 0.82 },
-    { spr: "boulder", name: "Crag Boulder", off: vec2(-160, -275), sc: 0.72 },
-    { spr: "boulder", name: "Crag Boulder", off: vec2(165, -280), sc: 0.75 },
-  ];
+  // Ant-sized player with full-sized sword
+  const player = createPlayer(
+    vec2(cityStartX, roadY),
+    0.42,
+    [z(2)],
+    { transformed: true, hopAmp: 4 },
+  );
 
-  for (const mp of mountainProps) {
-    const propObj = add([
-      sprite(mp.spr),
-      pos(center().add(mp.off)),
-      anchor("center"),
-      scale(mp.sc),
-      rotate(),
-      spriteWiggle(0.3, 8),
-      z(-3),
-      "enemy",
-      "cityBonus",
-      {
-        bonusName: mp.name,
-        bonusSprite: mp.spr,
-        bonusScale: mp.sc * 0.4,
-        hitRadius: 44,
-      },
-    ]);
-    if (propObj.width > 0) {
-      propObj.hitRadius =
-        Math.max(propObj.width, propObj.height) * mp.sc * 0.42;
-    }
-  }
-
-  const mountainPos = vec2(center().x, center().y - 455);
-  const mountainScale = 1.1;
-  const mountain = add([
-    sprite("mountain"),
-    pos(mountainPos),
-    anchor("center"),
-    scale(mountainScale),
-    rotate(),
-    spriteWiggle(0.25, 6),
-    z(-2),
-    "enemy",
-    "mountain",
-    {
-      hitRadius: 155,
-    },
-  ]);
-
-  if (mountain.width > 0) {
-    mountain.hitRadius =
-      Math.max(mountain.width, mountain.height) * mountainScale * 0.46;
-  }
-
-  const mountainTopOffset =
-    mountain.height > 0 ? (mountain.height * mountainScale) / 2 + 26 : 165;
-
-  const mountainLabel = add([
-    text("THE MOUNTAIN (Clear buildings first)", { size: 24 }),
-    color(75, 68, 62),
-    pos(mountainPos.x, mountainPos.y - mountainTopOffset),
-    anchor("center"),
-    wiggle(0.6),
-    z(10),
-  ]);
-
-  const player = createPlayer(vec2(center().x, center().y + 275), 1.35, [z(2)]);
-
-  setCamPos(player.pos);
+  setCamPos(vec2(player.pos.x + 280, center().y));
   const sword = attachEverythingSword(player, swordState, {
-    hiltScale: 1.25,
+    hiltScale: 1,
+    anchorOffset: vec2(0, 4),
   });
 
   function getAimDir() {
     const diff = toWorld(mousePos()).sub(player.pos);
-    return diff.slen() > 0 ? diff.unit() : UP;
+    return diff.slen() > 0 ? diff.unit() : RIGHT;
   }
 
   addPointer("sword");
   setCursor("none");
 
-  onKeyPress("escape", () => go("menu"));
-
   onMousePress("left", () => {
+    if (pauseCtrl.isPaused() || cityCleared) return;
     sword.swing(getAimDir(), (target) => {
       if (target.is("cityBonus")) {
         const bPos = target.pos.clone();
@@ -3493,10 +3921,200 @@ scene("cityTier", ({ swordState = createInitialSwordState() } = {}) => {
         destroy(target);
         buildingsRemaining -= 1;
 
-        sword.absorbCustomChunk(bPos, bData, 14);
+        sword.absorbCustomChunk(bPos, bData, 18);
 
-        if (buildingsRemaining <= 0) {
-          taskBanner.text = "Now Swipe THE WHOLE MOUNTAIN!";
+        if (buildingsRemaining > 0) {
+          taskBanner.text = `CITY SIZE! Swipe all the Buildings! (${buildingsRemaining} left)`;
+        } else {
+          cityCleared = true;
+          taskBanner.text = "ENTIRE CITY LEVELED!";
+          taskBanner.color = rgb(40, 140, 70);
+          shake(6);
+
+          wait(0.75, () => {
+            fadeToBlack(0.95, () => {
+              compressSwordTier(swordState, 0.55, 165);
+              go("mountainTier", { swordState });
+            });
+          });
+        }
+      }
+    });
+  });
+
+  onUpdate(() => {
+    if (pauseCtrl.isPaused()) return;
+    const aimDir = getAimDir();
+    player.flipX = aimDir.x < 0;
+    sword.updateAim(aimDir);
+
+    const targetCamX = clamp(player.pos.x + 260, width() / 2, cityEndX - 350);
+    setCamPos(getCamPos().lerp(vec2(targetCamX, center().y), CONFIG.camSpeed * dt()));
+
+    if (cityCleared) {
+      player.setAnim("idle");
+      return;
+    }
+
+    const dir = vec2(0, 0);
+    if (isKeyDown("w")) dir.y -= 1;
+    if (isKeyDown("a")) dir.x -= 1;
+    if (isKeyDown("s")) dir.y += 1;
+    if (isKeyDown("d")) dir.x += 1;
+
+    if (dir.slen() > 0) {
+      player.setAnim("walk");
+      player.move(dir.unit().scale(pCfg.speed * 1.45));
+      player.pos.x = clamp(player.pos.x, 120, cityEndX);
+      player.pos.y = clamp(player.pos.y, 90, height() - 90);
+    } else {
+      player.setAnim("idle");
+    }
+  });
+});
+
+// ==========================================
+// ACT 8: MOUNTAIN TIER (WALK FOOTHILLS -> SWIPE TREES -> SWIPE GIANT MOUNTAIN)
+// ==========================================
+scene("mountainTier", ({ swordState = createInitialSwordState() } = {}) => {
+  const { player: pCfg } = CONFIG;
+  setCamScale(1.0);
+  const pauseCtrl = setupPauseMenu();
+
+  const pathEndX = 2620;
+
+  fillTiledGround(
+    "mountain_ground_tile",
+    vec2(1400, center().y),
+    4000,
+    1800,
+    128,
+    -20,
+  );
+
+  let treesRemaining = 0;
+  let mountainAbsorbed = false;
+
+  const taskBanner = add([
+    text("MOUNTAIN FOOTHILLS! Walk Right & Swipe the Forest!", { size: 28 }),
+    color(BLACK),
+    pos(24, 24),
+    fixed(),
+    z(50),
+    wiggle(0.7),
+  ]);
+
+  const forestSpecs = [
+    { spr: "pine_tree", name: "Pine Tree", x: 540, y: center().y - 120, sc: 0.9 },
+    { spr: "boulder", name: "Boulder", x: 680, y: center().y + 115, sc: 0.78 },
+    { spr: "pine_tree", name: "Alpine Pine", x: 920, y: center().y + 95, sc: 0.95 },
+    { spr: "pine_tree", name: "Pine Tree", x: 1080, y: center().y - 140, sc: 0.88 },
+    { spr: "boulder", name: "Crag Rock", x: 1290, y: center().y - 60, sc: 0.82 },
+    { spr: "pine_tree", name: "Giant Pine", x: 1480, y: center().y + 125, sc: 1.0 },
+    { spr: "pine_tree", name: "Summit Pine", x: 1650, y: center().y - 110, sc: 0.92 },
+  ];
+
+  for (const item of forestSpecs) {
+    treesRemaining += 1;
+    const obj = add([
+      sprite(item.spr),
+      pos(item.x, item.y),
+      anchor("center"),
+      scale(item.sc),
+      rotate(),
+      spriteWiggle(0.3, 8),
+      z(-3),
+      "enemy",
+      "forestItem",
+      {
+        fName: item.name,
+        fSprite: item.spr,
+        fScale: item.sc * 0.36,
+        hitRadius: 48,
+      },
+    ]);
+    if (obj.width > 0) {
+      obj.hitRadius = Math.max(obj.width, obj.height) * item.sc * 0.42;
+    }
+  }
+
+  // Towering giant mountain at the end of the trail
+  const mountainPos = vec2(2320, center().y - 10);
+  const mountainScale = 2.5;
+  const mountain = add([
+    sprite("mountain"),
+    pos(mountainPos),
+    anchor("center"),
+    scale(mountainScale),
+    rotate(),
+    spriteWiggle(0.25, 6),
+    z(-2),
+    "enemy",
+    "mountain",
+    {
+      hitRadius: 315,
+    },
+  ]);
+
+  if (mountain.width > 0) {
+    mountain.hitRadius =
+      Math.max(mountain.width, mountain.height) * mountainScale * 0.46;
+  }
+
+  const mountainTopOffset =
+    mountain.height > 0 ? (mountain.height * mountainScale) / 2 + 22 : 315;
+
+  const mountainLabel = add([
+    text("THE MOUNTAIN (Clear forest first)", { size: 26 }),
+    color(75, 68, 62),
+    pos(mountainPos.x, mountainPos.y - mountainTopOffset),
+    anchor("center"),
+    wiggle(0.6),
+    z(10),
+  ]);
+
+  const player = createPlayer(
+    vec2(220, center().y + 30),
+    0.42,
+    [z(2)],
+    { transformed: true, hopAmp: 4 },
+  );
+
+  setCamPos(vec2(player.pos.x + 260, center().y));
+  const sword = attachEverythingSword(player, swordState, {
+    hiltScale: 1,
+    anchorOffset: vec2(0, 4),
+  });
+
+  function getAimDir() {
+    const diff = toWorld(mousePos()).sub(player.pos);
+    return diff.slen() > 0 ? diff.unit() : RIGHT;
+  }
+
+  addPointer("sword");
+  setCursor("none");
+
+  onMousePress("left", () => {
+    if (pauseCtrl.isPaused() || mountainAbsorbed) return;
+    sword.swing(getAimDir(), (target) => {
+      if (target.is("forestItem")) {
+        const fPos = target.pos.clone();
+        const fName = target.fName;
+        const fSpr = target.fSprite;
+        const fSc = target.fScale;
+        destroy(target);
+        treesRemaining -= 1;
+
+        sword.absorbCustomChunk(
+          fPos,
+          { name: fName, sprite: fSpr, scale: fSc },
+          16,
+        );
+
+        if (treesRemaining > 0) {
+          taskBanner.text = `MOUNTAIN FOOTHILLS! Clear the Forest! (${treesRemaining} left)`;
+        } else {
+          taskBanner.text = "NOW SWIPE THE ENTIRE MOUNTAIN!";
           taskBanner.color = rgb(195, 45, 45);
           mountainLabel.text = "THE MOUNTAIN — CLICK TO SWIPE!";
           mountainLabel.color = rgb(200, 40, 40);
@@ -3504,7 +4122,7 @@ scene("cityTier", ({ swordState = createInitialSwordState() } = {}) => {
         }
       } else if (
         target === mountain &&
-        buildingsRemaining <= 0 &&
+        treesRemaining <= 0 &&
         !mountainAbsorbed
       ) {
         mountainAbsorbed = true;
@@ -3523,7 +4141,7 @@ scene("cityTier", ({ swordState = createInitialSwordState() } = {}) => {
 
         wait(0.7, () => {
           fadeToBlack(0.95, () => {
-            compressSwordTier(swordState, 0.32, 135);
+            compressSwordTier(swordState, 0.55, 165);
             go("spaceAsteroids", { swordState });
           });
         });
@@ -3532,10 +4150,13 @@ scene("cityTier", ({ swordState = createInitialSwordState() } = {}) => {
   });
 
   onUpdate(() => {
+    if (pauseCtrl.isPaused()) return;
     const aimDir = getAimDir();
     player.flipX = aimDir.x < 0;
     sword.updateAim(aimDir);
-    setCamPos(getCamPos().lerp(player.pos, CONFIG.camSpeed * dt()));
+
+    const targetCamX = clamp(player.pos.x + 260, width() / 2, pathEndX - 380);
+    setCamPos(getCamPos().lerp(vec2(targetCamX, center().y), CONFIG.camSpeed * dt()));
 
     if (mountainAbsorbed) {
       player.setAnim("idle");
@@ -3550,9 +4171,9 @@ scene("cityTier", ({ swordState = createInitialSwordState() } = {}) => {
 
     if (dir.slen() > 0) {
       player.setAnim("walk");
-      player.move(dir.unit().scale(pCfg.speed * 1.25));
-      player.pos.x = clamp(player.pos.x, bounds.minX, bounds.maxX);
-      player.pos.y = clamp(player.pos.y, bounds.minY, bounds.maxY);
+      player.move(dir.unit().scale(pCfg.speed * 1.45));
+      player.pos.x = clamp(player.pos.x, 120, pathEndX);
+      player.pos.y = clamp(player.pos.y, 100, height() - 100);
     } else {
       player.setAnim("idle");
     }
@@ -3563,6 +4184,9 @@ scene("cityTier", ({ swordState = createInitialSwordState() } = {}) => {
 // SPACE STARFIELD HELPER (star_1..star_4)
 // ==========================================
 function spawnSpaceBackdrop(starCount = 55) {
+  ATMOSPHERE.vignette = 0.22;
+  ATMOSPHERE.warmth = 0.15;
+  ATMOSPHERE.grain = 0.022;
   add([
     rect(width(), height()),
     pos(center()),
@@ -3598,18 +4222,20 @@ function spawnSpaceBackdrop(starCount = 55) {
 }
 
 // ==========================================
-// SPACE SCENE 1: EDGE OF EARTH -> SWIPE 5 ASTEROIDS
+// SPACE SCENE 1: EDGE OF EARTH -> 5 SEQUENTIAL ASTEROIDS
 // ==========================================
 scene("spaceAsteroids", ({ swordState = createInitialSwordState() } = {}) => {
   setCamScale(1);
   setCamPos(center());
   spawnSpaceBackdrop(60);
+  const pauseCtrl = setupPauseMenu();
 
-  let asteroidsLeft = 5;
+  const totalAsteroids = 5;
+  let asteroidIndex = 0;
   let transitioning = false;
 
   const taskBanner = add([
-    text(`ORBITAL EDGE! Swipe all 5 Asteroids! (${asteroidsLeft} left)`, {
+    text(`ORBITAL EDGE! Swipe Incoming Asteroids! (1 / ${totalAsteroids})`, {
       size: 28,
     }),
     color(245, 245, 250),
@@ -3619,7 +4245,6 @@ scene("spaceAsteroids", ({ swordState = createInitialSwordState() } = {}) => {
     wiggle(0.6),
   ]);
 
-  // Giant Earth positioned far left so only its curved eastern limb fills the left half of the screen
   add([
     sprite("earth"),
     pos(-290, height() / 2),
@@ -3630,50 +4255,63 @@ scene("spaceAsteroids", ({ swordState = createInitialSwordState() } = {}) => {
     z(-5),
   ]);
 
-  // Spawn 5 drifting asteroids on the right side
-  const asteroidLayouts = [
-    { spr: "asteroid_1", name: "Iron Asteroid", x: 760, y: 155, sc: 0.64 },
-    { spr: "asteroid_2", name: "Crater Asteroid", x: 980, y: 245, sc: 0.68 },
-    { spr: "asteroid_1", name: "Meteorite", x: 820, y: 375, sc: 0.6 },
-    { spr: "asteroid_2", name: "Comet Fragment", x: 1060, y: 465, sc: 0.66 },
-    { spr: "asteroid_1", name: "Space Boulder", x: 860, y: 585, sc: 0.62 },
+  const asteroidQueue = [
+    { spr: "asteroid_1", name: "Iron Asteroid", y: height() / 2 - 95, sc: 0.72 },
+    { spr: "asteroid_2", name: "Crater Asteroid", y: height() / 2 + 85, sc: 0.76 },
+    { spr: "asteroid_1", name: "Meteorite", y: height() / 2 - 30, sc: 0.68 },
+    { spr: "asteroid_2", name: "Comet Fragment", y: height() / 2 + 110, sc: 0.74 },
+    { spr: "asteroid_1", name: "Giant Asteroid", y: height() / 2, sc: 0.82 },
   ];
 
-  for (const ast of asteroidLayouts) {
+  function spawnNextAsteroid() {
+    if (asteroidIndex >= asteroidQueue.length) return;
+    const spec = asteroidQueue[asteroidIndex];
+    const startX = width() + 90;
+    const targetX = rand(860, 1020);
+
     const aObj = add([
-      sprite(ast.spr),
-      pos(ast.x, ast.y),
+      sprite(spec.spr),
+      pos(startX, spec.y),
       anchor("center"),
-      scale(ast.sc),
+      scale(spec.sc),
       rotate(rand(0, 360)),
       spriteWiggle(0.5, 8),
       z(0),
       "enemy",
       "asteroid",
       {
-        bonusName: ast.name,
-        bonusSprite: ast.spr,
-        bonusScale: ast.sc * 0.48,
-        hitRadius: 52,
-        baseY: ast.y,
+        bonusName: spec.name,
+        bonusSprite: spec.spr,
+        bonusScale: spec.sc * 0.44,
+        hitRadius: 56,
+        baseY: spec.y,
         phase: rand(0, 10),
         spin: rand(-24, 24),
         update() {
+          if (pauseCtrl.isPaused()) return;
+          this.pos.x = lerp(this.pos.x, targetX, 4.5 * dt());
           this.angle += this.spin * dt();
-          this.pos.y = this.baseY + Math.sin(time() * 2 + this.phase) * 14;
+          this.pos.y = this.baseY + Math.sin(time() * 2.2 + this.phase) * 14;
         },
       },
     ]);
     if (aObj.width > 0) {
-      aObj.hitRadius = Math.max(aObj.width, aObj.height) * ast.sc * 0.46;
+      aObj.hitRadius = Math.max(aObj.width, aObj.height) * spec.sc * 0.48;
     }
   }
 
-  // Player standing right on the curved edge of Earth
-  const player = createPlayer(vec2(535, height() / 2), 1.2, [z(5)]);
+  spawnNextAsteroid();
+
+  const player = createPlayer(
+    vec2(615, height() / 2),
+    0.45,
+    [z(5)],
+    { transformed: true, hopAmp: 4 },
+  );
 
   const sword = attachEverythingSword(player, swordState, {
-    hiltScale: 1.15,
+    hiltScale: 1,
+    anchorOffset: vec2(0, 4),
   });
 
   function getAimDir() {
@@ -3684,10 +4322,8 @@ scene("spaceAsteroids", ({ swordState = createInitialSwordState() } = {}) => {
   addPointer("sword");
   setCursor("none");
 
-  onKeyPress("escape", () => go("menu"));
-
   onMousePress("left", () => {
-    if (transitioning) return;
+    if (pauseCtrl.isPaused() || transitioning) return;
     sword.swing(
       getAimDir(),
       (target) => {
@@ -3697,7 +4333,7 @@ scene("spaceAsteroids", ({ swordState = createInitialSwordState() } = {}) => {
         const aSpr = target.bonusSprite;
         const aSc = target.bonusScale;
         destroy(target);
-        asteroidsLeft -= 1;
+        asteroidIndex += 1;
 
         sword.absorbCustomChunk(
           aPos,
@@ -3705,8 +4341,9 @@ scene("spaceAsteroids", ({ swordState = createInitialSwordState() } = {}) => {
           24,
         );
 
-        if (asteroidsLeft > 0) {
-          taskBanner.text = `ORBITAL EDGE! Swipe all 5 Asteroids! (${asteroidsLeft} left)`;
+        if (asteroidIndex < totalAsteroids) {
+          taskBanner.text = `ORBITAL EDGE! Swipe Incoming Asteroids! (${asteroidIndex + 1} / ${totalAsteroids})`;
+          wait(0.25, spawnNextAsteroid);
         } else {
           transitioning = true;
           taskBanner.text = "ASTEROID BELT CLEARED!";
@@ -3718,11 +4355,12 @@ scene("spaceAsteroids", ({ swordState = createInitialSwordState() } = {}) => {
           });
         }
       },
-      { reachOverride: 620, widthOverride: 240 },
+      { reachOverride: 620, widthOverride: 250 },
     );
   });
 
   onUpdate(() => {
+    if (pauseCtrl.isPaused()) return;
     const aimDir = getAimDir();
     player.flipX = aimDir.x < 0;
     sword.updateAim(aimDir);
@@ -3730,12 +4368,13 @@ scene("spaceAsteroids", ({ swordState = createInitialSwordState() } = {}) => {
 });
 
 // ==========================================
-// SPACE SCENE 2: EDGE OF EARTH -> ONLY THE MOON
+// SPACE SCENE 2: EDGE OF EARTH -> BIGGER MOON
 // ==========================================
 scene("spaceMoon", ({ swordState = createInitialSwordState() } = {}) => {
   setCamScale(1);
   setCamPos(center());
   spawnSpaceBackdrop(60);
+  const pauseCtrl = setupPauseMenu();
 
   let moonSwiped = false;
 
@@ -3748,7 +4387,6 @@ scene("spaceMoon", ({ swordState = createInitialSwordState() } = {}) => {
     wiggle(0.7),
   ]);
 
-  // Same giant Earth curve on the left half
   add([
     sprite("earth"),
     pos(-290, height() / 2),
@@ -3759,9 +4397,8 @@ scene("spaceMoon", ({ swordState = createInitialSwordState() } = {}) => {
     z(-5),
   ]);
 
-  // Only the Moon visible on the right
-  const moonPos = vec2(930, height() / 2 - 20);
-  const moonScale = 0.88;
+  const moonPos = vec2(960, height() / 2 - 15);
+  const moonScale = 1.42;
   const moon = add([
     sprite("moon"),
     pos(moonPos),
@@ -3771,25 +4408,34 @@ scene("spaceMoon", ({ swordState = createInitialSwordState() } = {}) => {
     spriteWiggle(0.5, 8),
     z(0),
     "enemy",
-    { hitRadius: 110 },
+    { hitRadius: 155 },
   ]);
   if (moon.width > 0) {
     moon.hitRadius = Math.max(moon.width, moon.height) * moonScale * 0.46;
   }
 
+  const moonTopOffset =
+    moon.height > 0 ? (moon.height * moonScale) / 2 + 26 : 185;
+
   const moonLabel = add([
     text("THE MOON (CLICK)", { size: 28 }),
     color(245, 235, 150),
-    pos(moonPos.x, moonPos.y - 135),
+    pos(moonPos.x, moonPos.y - moonTopOffset),
     anchor("center"),
     wiggle(0.9),
     z(10),
   ]);
 
-  const player = createPlayer(vec2(535, height() / 2), 1.22, [z(5)]);
+  const player = createPlayer(
+    vec2(615, height() / 2),
+    0.45,
+    [z(5)],
+    { transformed: true, hopAmp: 4 },
+  );
 
   const sword = attachEverythingSword(player, swordState, {
-    hiltScale: 1.15,
+    hiltScale: 1,
+    anchorOffset: vec2(0, 4),
   });
 
   function getAimDir() {
@@ -3800,10 +4446,8 @@ scene("spaceMoon", ({ swordState = createInitialSwordState() } = {}) => {
   addPointer("sword");
   setCursor("none");
 
-  onKeyPress("escape", () => go("menu"));
-
   onMousePress("left", () => {
-    if (moonSwiped) return;
+    if (pauseCtrl.isPaused() || moonSwiped) return;
     sword.swing(
       getAimDir(),
       (target) => {
@@ -3825,11 +4469,12 @@ scene("spaceMoon", ({ swordState = createInitialSwordState() } = {}) => {
           });
         });
       },
-      { reachOverride: 620, widthOverride: 250 },
+      { reachOverride: 620, widthOverride: 260 },
     );
   });
 
   onUpdate(() => {
+    if (pauseCtrl.isPaused()) return;
     const aimDir = getAimDir();
     player.flipX = aimDir.x < 0;
     sword.updateAim(aimDir);
@@ -3842,10 +4487,10 @@ scene("spaceMoon", ({ swordState = createInitialSwordState() } = {}) => {
 scene("spacePhobos", ({ swordState = createInitialSwordState() } = {}) => {
   const { player: pCfg } = CONFIG;
   setCamScale(1);
+  const pauseCtrl = setupPauseMenu();
 
   let phobosSwiped = false;
 
-  // Starfield spans the walk corridor
   add([
     rect(4200, 2200),
     pos(1100, center().y),
@@ -3902,11 +4547,17 @@ scene("spacePhobos", ({ swordState = createInitialSwordState() } = {}) => {
     z(10),
   ]);
 
-  const player = createPlayer(vec2(260, height() / 2), 1.24, [z(5)]);
+  const player = createPlayer(
+    vec2(260, height() / 2),
+    0.45,
+    [z(5)],
+    { transformed: true, hopAmp: 4 },
+  );
   setCamPos(vec2(player.pos.x + 260, height() / 2));
 
   const sword = attachEverythingSword(player, swordState, {
-    hiltScale: 1.18,
+    hiltScale: 1,
+    anchorOffset: vec2(0, 4),
   });
 
   function getAimDir() {
@@ -3917,10 +4568,8 @@ scene("spacePhobos", ({ swordState = createInitialSwordState() } = {}) => {
   addPointer("sword");
   setCursor("none");
 
-  onKeyPress("escape", () => go("menu"));
-
   onMousePress("left", () => {
-    if (phobosSwiped) return;
+    if (pauseCtrl.isPaused() || phobosSwiped) return;
     sword.swing(
       getAimDir(),
       (target) => {
@@ -3947,6 +4596,7 @@ scene("spacePhobos", ({ swordState = createInitialSwordState() } = {}) => {
   });
 
   onUpdate(() => {
+    if (pauseCtrl.isPaused()) return;
     const aimDir = getAimDir();
     player.flipX = aimDir.x < 0;
     sword.updateAim(aimDir);
@@ -3977,27 +4627,28 @@ scene("spacePhobos", ({ swordState = createInitialSwordState() } = {}) => {
 });
 
 // ==========================================
-// SPACE SCENE 4: WALK THROUGH SPACE -> SWIPE ALL 7 PLANETS & THE SUN
+// SPACE SCENE 4: WALK THROUGH SPACE -> FURTHEST TO CLOSEST PLANETS (WITH EARTH) + SUN
 // ==========================================
 scene("spacePlanets", ({ swordState = createInitialSwordState() } = {}) => {
   const { player: pCfg } = CONFIG;
   setCamScale(1);
+  const pauseCtrl = setupPauseMenu();
 
-  const worldMaxX = 5600;
+  const worldMaxX = 6300;
 
   add([
-    rect(7200, 2200),
-    pos(2800, center().y),
+    rect(8000, 2200),
+    pos(3200, center().y),
     anchor("center"),
     color(10, 12, 22),
     z(-20),
   ]);
 
   const starSprites = ["star_1", "star_2", "star_3", "star_4"];
-  for (let i = 0; i < 220; i++) {
+  for (let i = 0; i < 240; i++) {
     add([
       sprite(choose(starSprites)),
-      pos(rand(-200, 6200), rand(28, height() - 28)),
+      pos(rand(-200, 7000), rand(28, height() - 28)),
       anchor("center"),
       scale(rand(0.32, 0.7)),
       opacity(rand(0.45, 0.95)),
@@ -4005,78 +4656,87 @@ scene("spacePlanets", ({ swordState = createInitialSwordState() } = {}) => {
     ]);
   }
 
-  // The 7 other planets in order + The Sun at the end
+  // Furthest from the Sun -> Closest to the Sun (including Earth between Mars & Venus)
   const celestialSequence = [
     {
-      name: "MERCURY",
-      sprite: "planet_rocky",
-      tint: [195, 190, 185],
-      x: 920,
-      y: height() / 2 - 40,
-      sc: 0.62,
-      chunkSc: 0.28,
-    },
-    {
-      name: "VENUS",
-      sprite: "planet_rocky",
-      tint: [245, 210, 135],
-      x: 1520,
-      y: height() / 2 + 45,
-      sc: 0.72,
-      chunkSc: 0.32,
-    },
-    {
-      name: "MARS",
-      sprite: "planet_rocky",
-      tint: [235, 115, 85],
-      x: 2120,
-      y: height() / 2 - 35,
-      sc: 0.68,
-      chunkSc: 0.3,
-    },
-    {
-      name: "JUPITER",
+      name: "NEPTUNE",
       sprite: "gas_giant",
-      tint: [255, 255, 255],
-      x: 2780,
-      y: height() / 2 + 20,
-      sc: 0.98,
-      chunkSc: 0.42,
-    },
-    {
-      name: "SATURN",
-      sprite: "ringed_planet",
-      tint: [255, 255, 255],
-      x: 3480,
+      tint: [105, 145, 255],
+      x: 920,
       y: height() / 2 - 30,
-      sc: 0.95,
-      chunkSc: 0.42,
+      sc: 0.84,
+      chunkSc: 0.34,
     },
     {
       name: "URANUS",
       sprite: "gas_giant",
       tint: [155, 230, 245],
-      x: 4140,
+      x: 1560,
       y: height() / 2 + 35,
       sc: 0.84,
-      chunkSc: 0.36,
+      chunkSc: 0.34,
     },
     {
-      name: "NEPTUNE",
-      sprite: "gas_giant",
-      tint: [105, 145, 255],
-      x: 4760,
+      name: "SATURN",
+      sprite: "ringed_planet",
+      tint: [255, 255, 255],
+      x: 2240,
       y: height() / 2 - 25,
-      sc: 0.84,
-      chunkSc: 0.36,
+      sc: 0.96,
+      chunkSc: 0.4,
+    },
+    {
+      name: "JUPITER",
+      sprite: "gas_giant",
+      tint: [255, 255, 255],
+      x: 2940,
+      y: height() / 2 + 25,
+      sc: 1.0,
+      chunkSc: 0.42,
+    },
+    {
+      name: "MARS",
+      sprite: "planet_rocky",
+      tint: [235, 115, 85],
+      x: 3600,
+      y: height() / 2 - 35,
+      sc: 0.68,
+      chunkSc: 0.3,
+    },
+    {
+      name: "EARTH",
+      sprite: "earth",
+      tint: [255, 255, 255],
+      x: 4220,
+      y: height() / 2 + 30,
+      sc: 0.76,
+      chunkSc: 0.34,
+    },
+    {
+      name: "VENUS",
+      sprite: "planet_rocky",
+      tint: [245, 210, 135],
+      x: 4820,
+      y: height() / 2 - 30,
+      sc: 0.72,
+      chunkSc: 0.32,
+    },
+    {
+      name: "MERCURY",
+      sprite: "planet_rocky",
+      tint: [195, 190, 185],
+      x: 5400,
+      y: height() / 2 + 35,
+      sc: 0.62,
+      chunkSc: 0.28,
     },
     {
       name: "THE SUN",
       sprite: "sun",
       tint: [255, 255, 255],
-      x: 5480,
+      x: 6150,
       y: height() / 2,
-      sc: 1.15,
+      sc: 1.2,
       chunkSc: 0.48,
       isSun: true,
     },
@@ -4086,7 +4746,7 @@ scene("spacePlanets", ({ swordState = createInitialSwordState() } = {}) => {
   let sunSwiped = false;
 
   const taskBanner = add([
-    text(`Walk Right & Swipe the Planets! Next: ${celestialSequence[0].name}`, {
+    text(`Walk Right & Swipe the Planets! Next: ${celestialSequence[0].name} (1/8)`, {
       size: 28,
     }),
     color(245, 245, 255),
@@ -4135,11 +4795,17 @@ scene("spacePlanets", ({ swordState = createInitialSwordState() } = {}) => {
     return { bodyObj, lbl };
   });
 
-  const player = createPlayer(vec2(260, height() / 2), 1.24, [z(5)]);
+  const player = createPlayer(
+    vec2(260, height() / 2),
+    0.45,
+    [z(5)],
+    { transformed: true, hopAmp: 4 },
+  );
   setCamPos(vec2(player.pos.x + 260, height() / 2));
 
   const sword = attachEverythingSword(player, swordState, {
-    hiltScale: 1.18,
+    hiltScale: 1,
+    anchorOffset: vec2(0, 4),
   });
 
   function getAimDir() {
@@ -4150,10 +4816,8 @@ scene("spacePlanets", ({ swordState = createInitialSwordState() } = {}) => {
   addPointer("sword");
   setCursor("none");
 
-  onKeyPress("escape", () => go("menu"));
-
   onMousePress("left", () => {
-    if (sunSwiped) return;
+    if (pauseCtrl.isPaused() || sunSwiped) return;
     sword.swing(
       getAimDir(),
       (target) => {
@@ -4174,7 +4838,7 @@ scene("spacePlanets", ({ swordState = createInitialSwordState() } = {}) => {
             tint: item.tint,
             scale: item.chunkSc,
           },
-          item.isSun ? 65 : 34,
+          item.isSun ? 65 : 32,
         );
 
         nextIdx += 1;
@@ -4182,8 +4846,8 @@ scene("spacePlanets", ({ swordState = createInitialSwordState() } = {}) => {
         if (nextIdx < celestialSequence.length) {
           const upcoming = celestialSequence[nextIdx];
           taskBanner.text = upcoming.isSun
-            ? "ALL 7 PLANETS SWEPT! Now Swipe THE SUN!"
-            : `Walk Right & Swipe the Planets! Next: ${upcoming.name} (${nextIdx}/7)`;
+            ? "ALL 8 PLANETS SWEPT! Now Swipe THE SUN!"
+            : `Walk Right & Swipe the Planets! Next: ${upcoming.name} (${nextIdx + 1}/8)`;
           if (upcoming.isSun) {
             taskBanner.color = rgb(255, 215, 95);
           }
@@ -4193,7 +4857,7 @@ scene("spacePlanets", ({ swordState = createInitialSwordState() } = {}) => {
           taskBanner.color = rgb(255, 235, 140);
           wait(0.8, () => {
             fadeToBlack(0.95, () => {
-              compressSwordTier(swordState, 0.3, 140);
+              compressSwordTier(swordState, 0.55, 165);
               go("cosmicTier", { swordState });
             });
           });
@@ -4204,6 +4868,7 @@ scene("spacePlanets", ({ swordState = createInitialSwordState() } = {}) => {
   });
 
   onUpdate(() => {
+    if (pauseCtrl.isPaused()) return;
     const aimDir = getAimDir();
     player.flipX = aimDir.x < 0;
     sword.updateAim(aimDir);
@@ -4240,6 +4905,7 @@ scene("cosmicTier", ({ swordState = createInitialSwordState() } = {}) => {
   setCamScale(1);
   setCamPos(center());
   spawnSpaceBackdrop(75);
+  const pauseCtrl = setupPauseMenu();
 
   let galaxiesSwept = 0;
   let clusterSwiped = false;
@@ -4348,10 +5014,16 @@ scene("cosmicTier", ({ swordState = createInitialSwordState() } = {}) => {
     z(10),
   ]);
 
-  const player = createPlayer(vec2(230, height() / 2 + 20), 1.24, [z(5)]);
+  const player = createPlayer(
+    vec2(230, height() / 2 + 20),
+    0.45,
+    [z(5)],
+    { transformed: true, hopAmp: 4 },
+  );
 
   const sword = attachEverythingSword(player, swordState, {
-    hiltScale: 1.15,
+    hiltScale: 1,
+    anchorOffset: vec2(0, 4),
   });
 
   function getAimDir() {
@@ -4362,10 +5034,8 @@ scene("cosmicTier", ({ swordState = createInitialSwordState() } = {}) => {
   addPointer("sword");
   setCursor("none");
 
-  onKeyPress("escape", () => go("menu"));
-
   onMousePress("left", () => {
-    if (clusterSwiped) return;
+    if (pauseCtrl.isPaused() || clusterSwiped) return;
     const reachForStep = galaxiesSwept < 2 ? 580 : 880;
     sword.swing(
       getAimDir(),
@@ -4411,7 +5081,7 @@ scene("cosmicTier", ({ swordState = createInitialSwordState() } = {}) => {
 
           wait(0.75, () => {
             fadeToBlack(0.95, () => {
-              compressSwordTier(swordState, 0.3, 145);
+              compressSwordTier(swordState, 0.55, 165);
               go("universeTier", { swordState });
             });
           });
@@ -4422,6 +5092,7 @@ scene("cosmicTier", ({ swordState = createInitialSwordState() } = {}) => {
   });
 
   onUpdate(() => {
+    if (pauseCtrl.isPaused()) return;
     const aimDir = getAimDir();
     player.flipX = aimDir.x < 0;
     sword.updateAim(aimDir);
@@ -4434,13 +5105,14 @@ scene("cosmicTier", ({ swordState = createInitialSwordState() } = {}) => {
 scene("universeTier", ({ swordState = createInitialSwordState() } = {}) => {
   setCamScale(1);
   setCamPos(center());
+  const pauseCtrl = setupPauseMenu();
 
   // Clean white sketchbook background
   add([
     rect(width(), height()),
     pos(center()),
     anchor("center"),
-    color(244, 238, 224),
+    color(250, 248, 244),
     z(-20),
   ]);
 
@@ -4482,10 +5154,16 @@ scene("universeTier", ({ swordState = createInitialSwordState() } = {}) => {
     z(10),
   ]);
 
-  const player = createPlayer(vec2(240, height() / 2 + 40), 1.28, [z(5)]);
+  const player = createPlayer(
+    vec2(240, height() / 2 + 40),
+    0.45,
+    [z(5)],
+    { transformed: true, hopAmp: 4 },
+  );
 
   const sword = attachEverythingSword(player, swordState, {
-    hiltScale: 1.2,
+    hiltScale: 1,
+    anchorOffset: vec2(0, 4),
   });
 
   function getAimDir() {
@@ -4496,10 +5174,8 @@ scene("universeTier", ({ swordState = createInitialSwordState() } = {}) => {
   addPointer("sword");
   setCursor("none");
 
-  onKeyPress("escape", () => go("menu"));
-
   onMousePress("left", () => {
-    if (universeSwiped) return;
+    if (pauseCtrl.isPaused() || universeSwiped) return;
     sword.swing(
       getAimDir(),
       (target) => {
@@ -4531,6 +5207,7 @@ scene("universeTier", ({ swordState = createInitialSwordState() } = {}) => {
   });
 
   onUpdate(() => {
+    if (pauseCtrl.isPaused()) return;
     const aimDir = getAimDir();
     player.flipX = aimDir.x < 0;
     sword.updateAim(aimDir);
@@ -4588,7 +5265,7 @@ scene("onlyOneEnding", ({ swordState = createInitialSwordState() } = {}) => {
     z(30),
   ]);
 
-  makeButton({
+makeButton({
     label: "Play Again",
     textSize: 24,
     w: 190,
@@ -4596,7 +5273,7 @@ scene("onlyOneEnding", ({ swordState = createInitialSwordState() } = {}) => {
     position: vec2(width() / 2, height() / 2 + 265),
     baseColor: rgb(250, 245, 235),
     hoverColor: rgb(225, 242, 220),
-    onClick: () => go("menu"),
+    onClick: () => transitionTo("menu"), // <-- CHANGE THIS LINE
   });
 
   addPointer("pointer");
@@ -4629,7 +5306,7 @@ scene(
       wiggle(0.6),
     ]);
 
-    makeButton({
+makeButton({
       label: `Retry ${stageName}`,
       textSize: 28,
       w: 280,
@@ -4642,7 +5319,7 @@ scene(
         if (nextParams.swordState) {
           nextParams.swordState = cloneSwordState(nextParams.swordState);
         }
-        go(retryScene, nextParams);
+        transitionTo(retryScene, nextParams); // <-- CHANGE THIS LINE
       },
     });
 
@@ -4652,9 +5329,8 @@ scene(
       w: 190,
       h: 52,
       position: vec2(width() / 2, height() / 2 + 105),
-      onClick: () => go("menu"),
+      onClick: () => transitionTo("menu"), // <-- CHANGE THIS LINE
     });
-
     addPointer("pointer");
   },
 );
