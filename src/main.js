@@ -16,30 +16,69 @@ const ATMOSPHERE = {
   warmth: 0.35,
   grain: 0.026,
 };
+
+// ==========================================
+// SOUND EFFECTS & BACKGROUND MUSIC
+// ==========================================
 loadSound("click", "sounds/click.wav");
 
 function playClick() {
   play("click", {
-    volume: rand(0.018, 0.028),
+    volume: rand(0.07, 0.11),
     detune: rand(-60, 60),
   });
 }
+
+loadSound("hover", "sounds/hover.wav");
+
+function playHover() {
+  play("hover", {
+    volume: rand(0.03, 0.055),
+    detune: rand(-40, 60),
+  });
+}
+
+loadSound("door", "sounds/door.wav");
+
+function playDoor() {
+  play("door", {
+    volume: 0.11,
+    detune: rand(-50, 50),
+  });
+}
+
+loadSound("smash", "sounds/smash.wav");
+
+let lastSmashTime = -1;
+
+function playSmash({ heavy = false } = {}) {
+  if (time() - lastSmashTime < 0.05) return;
+  lastSmashTime = time();
+
+  play("smash", {
+    volume: heavy ? 0.058 : rand(0.032, 0.045),
+    detune: heavy ? rand(-260, -140) : rand(-80, 120),
+  });
+}
+
 loadSound("player_death", "sounds/player_death.wav");
 
 function playPlayerDeath({ isAmbush = false } = {}) {
   play("player_death", {
-    volume: isAmbush ? 0.05 : 0.035,
+    volume: isAmbush ? 0.17 : 0.12,
     detune: isAmbush ? -180 : 0,
   });
 }
+
 loadSound("get_sword", "sounds/get_sword.wav");
 
 function playGetSword() {
   play("get_sword", {
-    volume: 0.045,
+    volume: 0.15,
     detune: 0,
   });
 }
+
 loadSound("enemy_death", "sounds/enemy_death.wav");
 
 let lastEnemyDeathTime = -1;
@@ -49,40 +88,41 @@ function playEnemyDeath({ isBoss = false } = {}) {
   lastEnemyDeathTime = time();
 
   play("enemy_death", {
-    volume: isBoss ? 0.045 : rand(0.015, 0.03),
+    volume: isBoss ? 0.16 : rand(0.055, 0.1),
     detune: isBoss ? -380 : rand(-150, 150),
   });
 }
+
 loadSound("swing", "sounds/swing.wav");
 
 function playSwing(swordKills = 0) {
   // Pitch drops deeper as The Everything Sword grows larger
   const sizeDrop = Math.min(450, swordKills * 3);
   play("swing", {
-    volume: rand(0.01, 0.03),
+    volume: rand(0.04, 0.1),
     detune: -sizeDrop + rand(-110, 110),
   });
 }
+
 function playCycleWeaponAttack(weaponId) {
   if (weaponId === "knives") {
     play("swing", {
-      volume: rand(0.01, 0.02),
+      volume: rand(0.035, 0.07),
       detune: rand(340, 480),
     });
   } else if (weaponId === "dagger") {
     play("swing", {
-      volume: rand(0.02, 0.03),
+      volume: rand(0.07, 0.11),
       detune: rand(120, 240),
     });
   } else if (weaponId === "gun") {
-    // Swap "swing" for "shoot" later if you export a separate shoot.wav
     play("swing", {
-      volume: rand(0.03, 0.05),
-
+      volume: rand(0.11, 0.17),
       detune: rand(-480, -340),
     });
   }
 }
+
 loadSound("step", "sounds/step.wav");
 
 let stepFootParity = 1;
@@ -97,10 +137,63 @@ function playFootstep(scaleMult = 1) {
   const sizePitch = scaleMult < 0.7 ? 160 : 0;
 
   play("step", {
-    volume: rand(0.009, 0.02),
+    volume: rand(0.035, 0.07),
     detune: footBias + sizePitch + rand(-140, 140),
   });
 }
+
+loadSound("dungeonOST", "sounds/dungeonOST.wav");
+loadSound("swordOST", "sounds/swordOST.wav");
+
+let currentBgmName = null;
+let currentBgmHandle = null;
+
+function stopBGM() {
+  if (currentBgmHandle) {
+    try {
+      currentBgmHandle.stop();
+    } catch (_) {
+      currentBgmHandle.paused = true;
+    }
+    currentBgmHandle = null;
+  }
+  currentBgmName = null;
+}
+
+let bgmMasterVolume = 4.0; // 0.0 = muted, 1.0 = default, 2.0 = double
+let lastBgmBaseVolume = 0.05;
+
+function setBgmMasterVolume(mult) {
+  bgmMasterVolume = clamp(mult, 0, 4);
+  if (currentBgmHandle) {
+    currentBgmHandle.volume = lastBgmBaseVolume * bgmMasterVolume;
+  }
+}
+
+function playBGM(trackName, { volume = 0.05, detune = 0 } = {}) {
+  lastBgmBaseVolume = volume;
+  const finalVolume = volume * bgmMasterVolume;
+
+  if (currentBgmName === trackName && currentBgmHandle) {
+    currentBgmHandle.volume = finalVolume;
+    currentBgmHandle.detune = detune;
+    currentBgmHandle.paused = false;
+    return currentBgmHandle;
+  }
+
+  stopBGM();
+  currentBgmName = trackName;
+  currentBgmHandle = play(trackName, {
+    loop: true,
+    volume: finalVolume,
+    detune,
+  });
+  return currentBgmHandle;
+}
+
+// ==========================================
+// SHADERS & FONTS
+// ==========================================
 loadShader(
   "sketchbookAtmosphere",
   null,
@@ -149,6 +242,7 @@ usePostEffect("sketchbookAtmosphere", () => ({
   u_warmth: ATMOSPHERE.warmth,
   u_grain: ATMOSPHERE.grain,
 }));
+
 loadShader(
   "sharp",
   null,
@@ -177,6 +271,14 @@ loadSprite("cursor_sword", "sprites/cursor_sword.png");
 loadSprite("light_glow", "sprites/light_glow.png");
 loadSprite("mouse_click", "sprites/mouse_click.png");
 loadSprite("kaplay", "sprites/kaplay.png");
+
+// Menu & Storyboard Cutscenes
+loadSprite("menu_bg", "sprites/menu_bg.png");
+loadSprite("story1", "sprites/story1.png");
+loadSprite("story2", "sprites/story2.png");
+loadSprite("story_death", "sprites/story_death.png");
+loadSprite("bag", "sprites/bag.png");
+loadSprite("everything_sword", "sprites/everything_sword.png");
 
 // Act 1 Weapons, Projectiles & Everything Sword Junk
 loadSprite("knife", "sprites/dagger.png");
@@ -243,7 +345,6 @@ loadSprite("universe", "sprites/universe.png");
 const _text = text;
 window.text = (str, opt) => _text(str, { letterSpacing: 3, ...opt });
 
-// Dual cursor: "pointer" for menus/cutscenes, "sword" for combat & swiping
 // Unified pointer cursor across all scenes
 function addPointer() {
   return add([
@@ -351,6 +452,7 @@ function makeButton({
   }
 
   btn.onHover(() => {
+    playHover();
     btn.scale = vec2(hoverScale);
     const c = resolve(hoverColor);
     if (c) btn.color = c;
@@ -361,10 +463,12 @@ function makeButton({
     btn.color = resolve(baseColor);
   });
 
-btn.onClick(() => {
+  btn.onClick(() => {
     playClick();
     if (onClick) onClick();
   });
+
+  return btn;
 }
 
 function flashTint(obj, flashColor = WHITE, duration = 0.07) {
@@ -442,6 +546,7 @@ function transitionTo(
     inDuration,
   );
 }
+
 const _scene = scene;
 window.scene = (name, fn) =>
   _scene(name, (...args) => {
@@ -569,9 +674,7 @@ function setupPauseMenu(onRestart = null) {
     isPaused: () => paused,
   };
 }
-// ==========================================
-// DUNGEON LIGHTING HELPERS (light_glow.png)
-// ==========================================
+
 // ==========================================
 // DUNGEON LIGHTING HELPERS (light_glow.png)
 // ==========================================
@@ -772,6 +875,7 @@ function createPlayer(
   ]);
   return playerObj;
 }
+
 // ==========================================
 // ENEMY POOLS (BY ACT / REGION)
 // ==========================================
@@ -1219,7 +1323,6 @@ function attachEverythingSword(
 }
 
 // Helper to spawn a smaller wall-mounted torch with warm light_glow
-
 function addWallTorch(x, y, onLeftWall = false) {
   const torchObj = add([
     sprite("torch", { flipX: onLeftWall }),
@@ -1318,7 +1421,8 @@ function createRoomArena(
       z(-9),
     ]);
   }
-// Floating dust motes illuminated in the dungeon air
+
+  // Floating dust motes illuminated in the dungeon air
   for (let i = 0; i < 22; i++) {
     const startX = rand(leftX + 80, rightX - 80);
     const startY = rand(topY + 80, botY - 80);
@@ -1346,6 +1450,7 @@ function createRoomArena(
       },
     ]);
   }
+
   // Draws dungeon_wall_tile in exact 128px segments
   function addWall(x, y, w, h, { rot = 0, mirrorX = false } = {}) {
     const isHorizontal = rot === 90 || rot === -90;
@@ -1381,7 +1486,7 @@ function createRoomArena(
     }
   }
 
-// Straight wall segments fitted cleanly between the 4 corner tiles
+  // Straight wall segments fitted cleanly between the 4 corner tiles
   const t = roomDims.wallThick;
   addWall(roomCenter.x, topY, roomDims.w - t, t, { rot: 90 });
   addWall(roomCenter.x, botY, roomDims.w - t, t, { rot: -90 });
@@ -1408,6 +1513,7 @@ function createRoomArena(
       z(-4),
     ]);
   }
+
   // Wall-mounted torches flush on the inner wall line
   const innerLeftX = leftX + roomDims.wallThick / 2;
   const innerRightX = rightX - roomDims.wallThick / 2;
@@ -1494,6 +1600,7 @@ function createTopDoorway(roomCenter, topY, wallThick, labelText, onEnter) {
         Math.abs(playerPos.y - triggerPos.y) <= 36 + playerRadius * 0.5
       ) {
         triggered = true;
+        playDoor();
         onEnter();
       }
     },
@@ -1795,26 +1902,17 @@ scene("menu", () => {
   ATMOSPHERE.vignette = 0.22;
   ATMOSPHERE.warmth = 0.15;
   ATMOSPHERE.grain = 0.022;
+  playBGM("dungeonOST", { volume: 0.045 });
   setCursor("none");
   setCamScale(1);
   setCamPos(center());
 
+  // Full-screen menu illustration (1280x720)
   add([
-    rect(680, 500, { radius: 14 }),
-    pos(width() - 390, height() / 2 - 25),
+    sprite("menu_bg", { width: width(), height: height() }),
+    pos(center()),
     anchor("center"),
-    color(246, 240, 226),
-    outline(3, rgb(175, 165, 148)),
     z(-5),
-  ]);
-
-  add([
-    text("[ MENU ART PLACEHOLDER ]", { size: 28 }),
-    color(130, 120, 105),
-    pos(width() - 390, height() / 2 - 25),
-    anchor("center"),
-    wiggle(0.5),
-    z(-4),
   ]);
 
   const leftMargin = 86;
@@ -1835,7 +1933,7 @@ scene("menu", () => {
     wiggle(0.6),
   ]);
 
-makeButton({
+  makeButton({
     label: "Enter Dungeon",
     textSize: 28,
     w: 250,
@@ -1873,13 +1971,17 @@ makeButton({
     },
   ]);
 
-  addPointer("pointer");
+  addPointer();
 });
 
 // ==========================================
-// INTRO STORYBOARD PLACEHOLDER (BEFORE ROOM 1)
+// INTRO STORYBOARD (story1 -> story2)
 // ==========================================
 scene("introCutscene", () => {
+  ATMOSPHERE.vignette = 0.22;
+  ATMOSPHERE.warmth = 0.15;
+  ATMOSPHERE.grain = 0.022;
+  playBGM("dungeonOST", { volume: 0.045 });
   setCursor("none");
   setCamScale(1);
   setCamPos(center());
@@ -1887,57 +1989,68 @@ scene("introCutscene", () => {
   let panelIdx = 0;
   const panels = [
     {
-      title: "[ INTRO STORYBOARD — PANEL 1 ]",
+      sprite: "story1",
       caption:
-        "Armed with a trusty knife, dagger, and flintlock pistol,\nan explorer steps into the depths of the sketchbook dungeon...",
+        "Flipping through an old tome, an explorer reads of an insane weapon\nhidden deep inside a sketchbook dungeon...",
     },
     {
-      title: "[ INTRO STORYBOARD — PANEL 2 ]",
+      sprite: "story2",
       caption:
-        "Rumors speak of a legendary relic hidden deep inside—\n'THE ONLY WEAPON' you will ever need.",
+        "Armed with a knife, dagger, and flintlock pistol, he arrives at the entrance—\ndetermined to claim 'THE ONLY WEAPON.'",
     },
   ];
 
+  let panelArt = null;
+
+  function renderPanelArt(spriteKey) {
+    if (panelArt && panelArt.exists()) destroy(panelArt);
+    panelArt = add([
+      sprite(spriteKey, { width: width(), height: height() }),
+      pos(center()),
+      anchor("center"),
+      z(-5),
+    ]);
+  }
+
+  renderPanelArt(panels[0].sprite);
+
+  // Bottom sketchbook caption banner
   add([
-    rect(820, 420, { radius: 12 }),
-    pos(width() / 2, height() / 2 - 20),
+    rect(1060, 148, { radius: 12 }),
+    pos(width() / 2, height() - 94),
     anchor("center"),
     color(250, 245, 235),
+    opacity(0.92),
     outline(4, BLACK),
     rotate(),
-    spriteWiggle(0.25, 8),
-  ]);
-
-  const titleLabel = add([
-    text(panels[0].title, { size: 38 }),
-    color(BLACK),
-    pos(width() / 2, height() / 2 - 110),
-    anchor("center"),
-    wiggle(0.9),
+    spriteWiggle(0.2, 8),
+    z(5),
   ]);
 
   const captionLabel = add([
-    text(panels[0].caption, { size: 26, align: "center" }),
-    color(80, 70, 60),
-    pos(width() / 2, height() / 2 - 15),
+    text(panels[0].caption, { size: 24, align: "center", width: 1000 }),
+    color(45, 38, 32),
+    pos(width() / 2, height() - 126),
     anchor("center"),
-    wiggle(0.5),
+    wiggle(0.45),
+    z(10),
   ]);
 
   const progressLabel = add([
-    text("Panel 1 / 2  (Click or press Space)", { size: 20 }),
-    color(115, 105, 92),
-    pos(width() / 2, height() / 2 + 150),
-    anchor("center"),
+    text("1 / 2", { size: 20 }),
+    color(95, 85, 74),
+    pos(width() / 2 + 490, height() - 42),
+    anchor("right"),
+    z(10),
   ]);
 
-function advancePanel() {
+  function advancePanel() {
     if (isTransitioning) return;
     panelIdx += 1;
     if (panelIdx < panels.length) {
-      titleLabel.text = panels[panelIdx].title;
+      renderPanelArt(panels[panelIdx].sprite);
       captionLabel.text = panels[panelIdx].caption;
-      progressLabel.text = `Panel ${panelIdx + 1} / ${panels.length}  (Click or press Space)`;
+      progressLabel.text = `${panelIdx + 1} / ${panels.length}`;
     } else {
       transitionTo("dungeon", { roomIndex: 0, hp: CONFIG.player.maxHp });
     }
@@ -1945,17 +2058,18 @@ function advancePanel() {
 
   makeButton({
     label: "Next ->",
-    textSize: 25,
-    w: 210,
-    h: 62,
-    position: vec2(width() / 2, height() / 2 + 92),
+    textSize: 23,
+    w: 200,
+    h: 46,
+    position: vec2(width() / 2, height() - 56),
     baseColor: rgb(225, 242, 220),
     hoverColor: rgb(195, 232, 188),
+    extra: [z(10)],
     onClick: advancePanel,
   });
 
   onKeyPress("space", advancePanel);
-  addPointer("pointer");
+  addPointer();
 });
 
 // ==========================================
@@ -1972,6 +2086,11 @@ scene(
     transformed = false,
   } = {}) => {
     const { player: pCfg, corridor: cCfg } = CONFIG;
+    const hasSword = Boolean(swordState || transformed);
+    playBGM(hasSword ? "swordOST" : "dungeonOST", {
+      volume: hasSword ? 0.04 : 0.035,
+    });
+
     const zoomOut = swordState
       ? Math.min(0.45, swordState.kills * 0.0025)
       : 0;
@@ -1984,7 +2103,7 @@ scene(
     addDungeonDarknessOverlay(0.24);
     const pauseCtrl = setupPauseMenu();
 
-const topDoor = createTopDoorway(
+    const topDoor = createTopDoorway(
       roomCenter,
       topY,
       cCfg.wallThick,
@@ -2027,7 +2146,7 @@ const topDoor = createTopDoorway(
         area({ shape: new Circle(vec2(0), pCfg.radius / pCfg.spriteScale) }),
         body(),
       ],
-      { transformed: transformed || Boolean(swordState) },
+      { transformed: hasSword },
     );
 
     attachLightGlow(player, {
@@ -2059,7 +2178,7 @@ const topDoor = createTopDoorway(
       return diff.slen() > 0 ? diff.unit() : RIGHT;
     }
 
-    addPointer("sword");
+    addPointer();
     setCursor("none");
 
     onMousePress("left", () => {
@@ -2107,6 +2226,8 @@ const topDoor = createTopDoorway(
 // ==========================================
 scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
   const { room: rCfg, player: pCfg, enemy: eCfg } = CONFIG;
+  playBGM("dungeonOST", { volume: 0.055 });
+
   const { roomCenter, leftX, rightX, topY, botY, getClampedCamPos } =
     createRoomArena();
 
@@ -2272,7 +2393,7 @@ scene("dungeon", ({ roomIndex = 0, hp = CONFIG.player.maxHp } = {}) => {
     }
   }
 
-function performCycleAttack() {
+  function performCycleAttack() {
     const w = currentWeapon();
     firewaiting = true;
     playCycleWeaponAttack(w.id);
@@ -2299,7 +2420,7 @@ function performCycleAttack() {
     }
   }
 
-function damagePlayer(amount) {
+  function damagePlayer(amount) {
     if (invulnTimer > 0 || isTransitioning) return;
     player.hp = Math.max(0, player.hp - amount);
     invulnTimer = pCfg.invulnDuration;
@@ -2316,6 +2437,7 @@ function damagePlayer(amount) {
       });
     }
   }
+
   function spawnRoomEnemies(count) {
     for (let i = 0; i < count; i++) {
       const archetype = choose(DUNGEON_ENEMY_POOL);
@@ -2358,7 +2480,7 @@ function damagePlayer(amount) {
     }
   }
 
-function advanceToNextRoom() {
+  function advanceToNextRoom() {
     const nextRoom = roomIndex + 1;
     if (nextRoom < ROOM_WAVES.length) {
       transitionTo("corridor", {
@@ -2438,7 +2560,7 @@ function advanceToNextRoom() {
   updateRigVisual();
 
   spawnRoomEnemies(ROOM_WAVES[roomIndex]);
-  addPointer("sword");
+  addPointer();
   setCursor("none");
 
   onMousePress("left", () => {
@@ -2538,6 +2660,8 @@ function advanceToNextRoom() {
 // ==========================================
 scene("pedestalRoom", () => {
   const { player: pCfg } = CONFIG;
+  playBGM("dungeonOST", { volume: 0.045 });
+
   const { roomCenter, botY, getClampedCamPos } = createRoomArena();
   let grabbed = false;
 
@@ -2596,7 +2720,7 @@ scene("pedestalRoom", () => {
   });
 
   setCamPos(getClampedCamPos(player.pos));
-  addPointer("sword");
+  addPointer();
   setCursor("none");
 
   player.onCollide("pedestal", () => {
@@ -2658,6 +2782,8 @@ scene("pedestalRoom", () => {
 // ==========================================
 scene("ambushRoom", () => {
   const { player: pCfg, enemy: eCfg } = CONFIG;
+  playBGM("dungeonOST", { volume: 0.058 });
+
   const { roomCenter, leftX, rightX, topY, botY, getClampedCamPos } =
     createRoomArena();
 
@@ -2720,7 +2846,7 @@ scene("ambushRoom", () => {
     ]);
   }
 
-  addPointer("sword");
+  addPointer();
   setCursor("none");
 
   onMousePress("left", () => {
@@ -2759,6 +2885,7 @@ scene("ambushRoom", () => {
 
     if (distSq <= contactDist * contactDist) {
       caught = true;
+      stopBGM();
       playPlayerDeath({ isAmbush: true });
       shake(10);
       flashTint(player, rgb(255, 60, 60), 0.3);
@@ -2809,46 +2936,90 @@ scene("ambushRoom", () => {
 });
 
 // ==========================================
-// ACT 3: BAG CUTSCENE PLACEHOLDER
+// ACT 3: STORYBOARD CUTSCENE (story_death -> bag -> everything_sword)
 // ==========================================
 scene("bagCutscene", () => {
+  ATMOSPHERE.vignette = 0.22;
+  ATMOSPHERE.warmth = 0.15;
+  ATMOSPHERE.grain = 0.022;
   setCursor("none");
   setCamScale(1);
   setCamPos(center());
 
+  let panelIdx = 0;
+  const panels = [
+    {
+      sprite: "story_death",
+      caption:
+        "Rushed by monsters with no weapons left,\nhe collapses onto the stone floor—barely clinging to life...",
+      buttonLabel: "Next ->",
+      btnBase: rgb(225, 242, 220),
+      btnHover: rgb(195, 232, 188),
+    },
+    {
+      sprite: "bag",
+      caption:
+        "Suddenly, a blinding glow erupts from inside his bag—\nthe hilt has devoured his weapons and forged a blade from everything inside!",
+      buttonLabel: "Next ->",
+      btnBase: rgb(225, 242, 220),
+      btnHover: rgb(195, 232, 188),
+    },
+    {
+      sprite: "everything_sword",
+      caption:
+        "He grabs the hilt, hoists THE EVERYTHING SWORD,\nand rises ready to fight!",
+      buttonLabel: "Wield Everything Sword ->",
+      btnBase: rgb(245, 215, 115),
+      btnHover: rgb(255, 230, 145),
+    },
+  ];
+
+  let panelArt = null;
+
+  function renderPanelArt(spriteKey) {
+    if (panelArt && panelArt.exists()) destroy(panelArt);
+    panelArt = add([
+      sprite(spriteKey, { width: width(), height: height() }),
+      pos(center()),
+      anchor("center"),
+      z(-5),
+    ]);
+  }
+
+  renderPanelArt(panels[0].sprite);
+
+  // Bottom sketchbook caption banner
   add([
-    rect(720, 360, { radius: 10 }),
-    pos(width() / 2, height() / 2),
+    rect(1060, 148, { radius: 12 }),
+    pos(width() / 2, height() - 94),
     anchor("center"),
     color(250, 245, 235),
+    opacity(0.92),
     outline(4, BLACK),
     rotate(),
-    spriteWiggle(0.25, 8),
+    spriteWiggle(0.2, 8),
+    z(5),
   ]);
 
-  add([
-    text("[ BAG CUTSCENE PLACEHOLDER ]", { size: 40 }),
-    color(BLACK),
-    pos(width() / 2, height() / 2 - 95),
+  const captionLabel = add([
+    text(panels[0].caption, { size: 24, align: "center", width: 1000 }),
+    color(45, 38, 32),
+    pos(width() / 2, height() - 126),
     anchor("center"),
-    wiggle(1.1),
+    wiggle(0.45),
+    z(10),
   ]);
 
-  add([
-    text(
-      "The hilt ate all your weapons in the bag\nand fused into THE EVERYTHING SWORD!",
-      {
-        size: 26,
-        align: "center",
-      },
-    ),
-    color(80, 70, 60),
-    pos(width() / 2, height() / 2 - 15),
-    anchor("center"),
-    wiggle(0.5),
+  const progressLabel = add([
+    text("1 / 3", { size: 20 }),
+    color(95, 85, 74),
+    pos(width() / 2 + 490, height() - 42),
+    anchor("right"),
+    z(10),
   ]);
 
-function launchSwordAct() {
+  function launchSwordAct() {
+    playBGM("swordOST", { volume: 0.05 });
     const swordState = createInitialSwordState();
     transitionTo("corridor", {
       doorHint: "^",
@@ -2865,19 +3036,45 @@ function launchSwordAct() {
     });
   }
 
-  makeButton({
-    label: "Wield Everything Sword ->",
-    textSize: 26,
-    w: 340,
-    h: 70,
-    position: vec2(width() / 2, height() / 2 + 88),
-    baseColor: rgb(245, 215, 115),
-    hoverColor: rgb(255, 230, 145),
-    onClick: launchSwordAct,
-  });
+  let actionBtn = null;
 
-  onKeyPress("space", launchSwordAct);
-  addPointer("pointer");
+  function renderActionButton(panel) {
+    if (actionBtn && actionBtn.exists()) destroy(actionBtn);
+    const isLast = panelIdx === panels.length - 1;
+    actionBtn = makeButton({
+      label: panel.buttonLabel,
+      textSize: 23,
+      w: isLast ? 330 : 200,
+      h: 46,
+      position: vec2(width() / 2, height() - 56),
+      baseColor: panel.btnBase,
+      hoverColor: panel.btnHover,
+      extra: [z(10)],
+      onClick: advancePanel,
+    });
+  }
+
+  function advancePanel() {
+    if (isTransitioning) return;
+    panelIdx += 1;
+    if (panelIdx < panels.length) {
+      const p = panels[panelIdx];
+      renderPanelArt(p.sprite);
+      captionLabel.text = p.caption;
+      progressLabel.text = `${panelIdx + 1} / ${panels.length}`;
+      renderActionButton(p);
+      if (p.sprite === "bag") {
+        playGetSword();
+        playBGM("swordOST", { volume: 0.052 });
+      }
+    } else {
+      launchSwordAct();
+    }
+  }
+
+  renderActionButton(panels[0]);
+  onKeyPress("space", advancePanel);
+  addPointer();
 });
 
 // ==========================================
@@ -2893,6 +3090,8 @@ scene(
     junkPool = DUNGEON_SWORD_JUNK_POOL,
   } = {}) => {
     const { room: rCfg, player: pCfg, enemy: eCfg } = CONFIG;
+    playBGM("swordOST", { volume: 0.055 });
+
     const {
       roomCenter,
       leftX,
@@ -2998,7 +3197,7 @@ scene(
       }
     }
 
-function damagePlayer(amount) {
+    function damagePlayer(amount) {
       if (invulnTimer > 0 || isTransitioning) return;
       player.hp = Math.max(0, player.hp - amount);
       invulnTimer = pCfg.invulnDuration;
@@ -3018,6 +3217,7 @@ function damagePlayer(amount) {
         });
       }
     }
+
     function spawnRoomEnemies(count, avoidPlayer = false) {
       for (let i = 0; i < count; i++) {
         let spawnPos = vec2(
@@ -3074,7 +3274,7 @@ function damagePlayer(amount) {
       }
     }
 
-function advanceToNextSwordRoom() {
+    function advanceToNextSwordRoom() {
       const nextRoom = roomIndex + 1;
       if (nextRoom < SWORD_ROOM_WAVES.length) {
         transitionTo("corridor", {
@@ -3100,6 +3300,7 @@ function advanceToNextSwordRoom() {
         });
       }
     }
+
     function unlockSwordRoomDoor() {
       destroy(lockedDoorVisual);
 
@@ -3183,7 +3384,7 @@ function advanceToNextSwordRoom() {
     }
 
     spawnRoomEnemies(SWORD_ROOM_WAVES[roomIndex]);
-    addPointer("sword");
+    addPointer();
     setCursor("none");
 
     onMousePress("left", () => {
@@ -3250,6 +3451,8 @@ function advanceToNextSwordRoom() {
 // ==========================================
 scene("bossRoom", ({ swordState = createInitialSwordState() } = {}) => {
   const { room: rCfg, player: pCfg } = CONFIG;
+  playBGM("swordOST", { volume: 0.058 });
+
   const { roomCenter, topY, botY, getClampedCamPos } = createRoomArena(1.0);
 
   addDungeonDarknessOverlay(0.24);
@@ -3322,7 +3525,7 @@ scene("bossRoom", ({ swordState = createInitialSwordState() } = {}) => {
     return diff.slen() > 0 ? diff.unit() : RIGHT;
   }
 
-  addPointer("sword");
+  addPointer();
   setCursor("none");
 
   onMousePress("left", () => {
@@ -3419,6 +3622,7 @@ scene("outsideDungeon", ({ swordState = createInitialSwordState() } = {}) => {
   ATMOSPHERE.vignette = 0.22;
   ATMOSPHERE.warmth = 0.15;
   ATMOSPHERE.grain = 0.022;
+  playBGM("swordOST", { volume: 0.055 });
   setCamScale(1);
   const pauseCtrl = setupPauseMenu();
 
@@ -3548,7 +3752,7 @@ scene("outsideDungeon", ({ swordState = createInitialSwordState() } = {}) => {
     return diff.slen() > 0 ? diff.unit() : UP;
   }
 
-  addPointer("sword");
+  addPointer();
   setCursor("none");
 
   onMousePress("left", () => {
@@ -3557,6 +3761,7 @@ scene("outsideDungeon", ({ swordState = createInitialSwordState() } = {}) => {
       if (!dungeonSwiped) {
         if (target !== dungeonObj) return;
         dungeonSwiped = true;
+        playSmash({ heavy: true });
 
         destroy(dungeonLabel);
         destroy(clickPrompt);
@@ -3582,6 +3787,7 @@ scene("outsideDungeon", ({ swordState = createInitialSwordState() } = {}) => {
         const pName = target.propName;
         const pSpr = target.propSprite;
         const pSc = target.propScale;
+        playSmash();
         destroy(target);
         propsRemaining -= 1;
 
@@ -3641,6 +3847,7 @@ scene("outsideDungeon", ({ swordState = createInitialSwordState() } = {}) => {
 // ==========================================
 scene("cityTier", ({ swordState = createInitialSwordState() } = {}) => {
   const { player: pCfg } = CONFIG;
+  playBGM("swordOST", { volume: 0.055 });
   setCamScale(1.0);
   const pauseCtrl = setupPauseMenu();
 
@@ -3897,7 +4104,7 @@ scene("cityTier", ({ swordState = createInitialSwordState() } = {}) => {
     return diff.slen() > 0 ? diff.unit() : RIGHT;
   }
 
-  addPointer("sword");
+  addPointer();
   setCursor("none");
 
   onMousePress("left", () => {
@@ -3908,6 +4115,7 @@ scene("cityTier", ({ swordState = createInitialSwordState() } = {}) => {
         const bName = target.bonusName;
         const bSpr = target.bonusSprite;
         const bSc = target.bonusScale;
+        playSmash();
         destroy(target);
 
         sword.absorbCustomChunk(
@@ -3918,6 +4126,7 @@ scene("cityTier", ({ swordState = createInitialSwordState() } = {}) => {
       } else if (target.is("building")) {
         const bPos = target.pos.clone();
         const bData = target.bData;
+        playSmash({ heavy: true });
         destroy(target);
         buildingsRemaining -= 1;
 
@@ -3978,6 +4187,7 @@ scene("cityTier", ({ swordState = createInitialSwordState() } = {}) => {
 // ==========================================
 scene("mountainTier", ({ swordState = createInitialSwordState() } = {}) => {
   const { player: pCfg } = CONFIG;
+  playBGM("swordOST", { volume: 0.055 });
   setCamScale(1.0);
   const pauseCtrl = setupPauseMenu();
 
@@ -4091,7 +4301,7 @@ scene("mountainTier", ({ swordState = createInitialSwordState() } = {}) => {
     return diff.slen() > 0 ? diff.unit() : RIGHT;
   }
 
-  addPointer("sword");
+  addPointer();
   setCursor("none");
 
   onMousePress("left", () => {
@@ -4102,6 +4312,7 @@ scene("mountainTier", ({ swordState = createInitialSwordState() } = {}) => {
         const fName = target.fName;
         const fSpr = target.fSprite;
         const fSc = target.fScale;
+        playSmash();
         destroy(target);
         treesRemaining -= 1;
 
@@ -4126,6 +4337,7 @@ scene("mountainTier", ({ swordState = createInitialSwordState() } = {}) => {
         !mountainAbsorbed
       ) {
         mountainAbsorbed = true;
+        playSmash({ heavy: true });
         destroy(mountainLabel);
         destroy(mountain);
 
@@ -4225,6 +4437,7 @@ function spawnSpaceBackdrop(starCount = 55) {
 // SPACE SCENE 1: EDGE OF EARTH -> 5 SEQUENTIAL ASTEROIDS
 // ==========================================
 scene("spaceAsteroids", ({ swordState = createInitialSwordState() } = {}) => {
+  playBGM("swordOST", { volume: 0.05 });
   setCamScale(1);
   setCamPos(center());
   spawnSpaceBackdrop(60);
@@ -4319,7 +4532,7 @@ scene("spaceAsteroids", ({ swordState = createInitialSwordState() } = {}) => {
     return diff.slen() > 0 ? diff.unit() : RIGHT;
   }
 
-  addPointer("sword");
+  addPointer();
   setCursor("none");
 
   onMousePress("left", () => {
@@ -4332,6 +4545,7 @@ scene("spaceAsteroids", ({ swordState = createInitialSwordState() } = {}) => {
         const aName = target.bonusName;
         const aSpr = target.bonusSprite;
         const aSc = target.bonusScale;
+        playSmash();
         destroy(target);
         asteroidIndex += 1;
 
@@ -4371,6 +4585,7 @@ scene("spaceAsteroids", ({ swordState = createInitialSwordState() } = {}) => {
 // SPACE SCENE 2: EDGE OF EARTH -> BIGGER MOON
 // ==========================================
 scene("spaceMoon", ({ swordState = createInitialSwordState() } = {}) => {
+  playBGM("swordOST", { volume: 0.05 });
   setCamScale(1);
   setCamPos(center());
   spawnSpaceBackdrop(60);
@@ -4443,7 +4658,7 @@ scene("spaceMoon", ({ swordState = createInitialSwordState() } = {}) => {
     return diff.slen() > 0 ? diff.unit() : RIGHT;
   }
 
-  addPointer("sword");
+  addPointer();
   setCursor("none");
 
   onMousePress("left", () => {
@@ -4453,6 +4668,7 @@ scene("spaceMoon", ({ swordState = createInitialSwordState() } = {}) => {
       (target) => {
         if (target !== moon) return;
         moonSwiped = true;
+        playSmash({ heavy: true });
         destroy(moonLabel);
         destroy(moon);
 
@@ -4486,6 +4702,7 @@ scene("spaceMoon", ({ swordState = createInitialSwordState() } = {}) => {
 // ==========================================
 scene("spacePhobos", ({ swordState = createInitialSwordState() } = {}) => {
   const { player: pCfg } = CONFIG;
+  playBGM("swordOST", { volume: 0.05 });
   setCamScale(1);
   const pauseCtrl = setupPauseMenu();
 
@@ -4551,7 +4768,7 @@ scene("spacePhobos", ({ swordState = createInitialSwordState() } = {}) => {
     vec2(260, height() / 2),
     0.45,
     [z(5)],
-    { transformed: true, hopAmp: 4 },
+    { transformed: true, hopAmp: 4, footsteps: false },
   );
   setCamPos(vec2(player.pos.x + 260, height() / 2));
 
@@ -4565,7 +4782,7 @@ scene("spacePhobos", ({ swordState = createInitialSwordState() } = {}) => {
     return diff.slen() > 0 ? diff.unit() : RIGHT;
   }
 
-  addPointer("sword");
+  addPointer();
   setCursor("none");
 
   onMousePress("left", () => {
@@ -4575,6 +4792,7 @@ scene("spacePhobos", ({ swordState = createInitialSwordState() } = {}) => {
       (target) => {
         if (target !== phobos) return;
         phobosSwiped = true;
+        playSmash({ heavy: true });
         destroy(phobosLabel);
         destroy(phobos);
 
@@ -4631,6 +4849,7 @@ scene("spacePhobos", ({ swordState = createInitialSwordState() } = {}) => {
 // ==========================================
 scene("spacePlanets", ({ swordState = createInitialSwordState() } = {}) => {
   const { player: pCfg } = CONFIG;
+  playBGM("swordOST", { volume: 0.052 });
   setCamScale(1);
   const pauseCtrl = setupPauseMenu();
 
@@ -4799,7 +5018,7 @@ scene("spacePlanets", ({ swordState = createInitialSwordState() } = {}) => {
     vec2(260, height() / 2),
     0.45,
     [z(5)],
-    { transformed: true, hopAmp: 4 },
+    { transformed: true, hopAmp: 4, footsteps: false },
   );
   setCamPos(vec2(player.pos.x + 260, height() / 2));
 
@@ -4813,7 +5032,7 @@ scene("spacePlanets", ({ swordState = createInitialSwordState() } = {}) => {
     return diff.slen() > 0 ? diff.unit() : RIGHT;
   }
 
-  addPointer("sword");
+  addPointer();
   setCursor("none");
 
   onMousePress("left", () => {
@@ -4827,6 +5046,7 @@ scene("spacePlanets", ({ swordState = createInitialSwordState() } = {}) => {
 
         const item = target.itemData;
         const bPos = target.pos.clone();
+        playSmash({ heavy: Boolean(item.isSun) });
         destroy(spawnedBodies[idx].lbl);
         destroy(target);
 
@@ -4902,6 +5122,7 @@ scene("spacePlanets", ({ swordState = createInitialSwordState() } = {}) => {
 // SPACE SCENE 5: COSMIC TIER (MILKY WAY -> ANDROMEDA -> GALAXY CLUSTER)
 // ==========================================
 scene("cosmicTier", ({ swordState = createInitialSwordState() } = {}) => {
+  playBGM("swordOST", { volume: 0.055 });
   setCamScale(1);
   setCamPos(center());
   spawnSpaceBackdrop(75);
@@ -5031,7 +5252,7 @@ scene("cosmicTier", ({ swordState = createInitialSwordState() } = {}) => {
     return diff.slen() > 0 ? diff.unit() : RIGHT;
   }
 
-  addPointer("sword");
+  addPointer();
   setCursor("none");
 
   onMousePress("left", () => {
@@ -5045,6 +5266,7 @@ scene("cosmicTier", ({ swordState = createInitialSwordState() } = {}) => {
           const gName = target.gName;
           const gSpr = target.gSprite;
           const gSc = target.gScale;
+          playSmash({ heavy: true });
           if (target.lbl && target.lbl.exists()) destroy(target.lbl);
           destroy(target);
           galaxiesSwept += 1;
@@ -5066,6 +5288,7 @@ scene("cosmicTier", ({ swordState = createInitialSwordState() } = {}) => {
 
         if (target === cluster && galaxiesSwept >= 2 && !clusterSwiped) {
           clusterSwiped = true;
+          playSmash({ heavy: true });
           destroy(clusterLabel);
           destroy(cluster);
 
@@ -5103,6 +5326,7 @@ scene("cosmicTier", ({ swordState = createInitialSwordState() } = {}) => {
 // SPACE SCENE 6: THE UNIVERSE TIER (WHITE BG + SWIPE UNIVERSE TO FINISH)
 // ==========================================
 scene("universeTier", ({ swordState = createInitialSwordState() } = {}) => {
+  playBGM("swordOST", { volume: 0.058 });
   setCamScale(1);
   setCamPos(center());
   const pauseCtrl = setupPauseMenu();
@@ -5171,7 +5395,7 @@ scene("universeTier", ({ swordState = createInitialSwordState() } = {}) => {
     return diff.slen() > 0 ? diff.unit() : RIGHT;
   }
 
-  addPointer("sword");
+  addPointer();
   setCursor("none");
 
   onMousePress("left", () => {
@@ -5181,6 +5405,7 @@ scene("universeTier", ({ swordState = createInitialSwordState() } = {}) => {
       (target) => {
         if (universeSwiped || target !== universe) return;
         universeSwiped = true;
+        playSmash({ heavy: true });
 
         destroy(universeLabel);
         destroy(universe);
@@ -5218,6 +5443,7 @@ scene("universeTier", ({ swordState = createInitialSwordState() } = {}) => {
 // FINALE: THE ONLY ONE — THE EVERYTHING SWORD
 // ==========================================
 scene("onlyOneEnding", ({ swordState = createInitialSwordState() } = {}) => {
+  playBGM("swordOST", { volume: 0.048 });
   setCursor("none");
   setCamScale(1);
   setCamPos(center());
@@ -5265,7 +5491,7 @@ scene("onlyOneEnding", ({ swordState = createInitialSwordState() } = {}) => {
     z(30),
   ]);
 
-makeButton({
+  makeButton({
     label: "Play Again",
     textSize: 24,
     w: 190,
@@ -5273,10 +5499,10 @@ makeButton({
     position: vec2(width() / 2, height() / 2 + 265),
     baseColor: rgb(250, 245, 235),
     hoverColor: rgb(225, 242, 220),
-    onClick: () => transitionTo("menu"), // <-- CHANGE THIS LINE
+    onClick: () => transitionTo("menu"),
   });
 
-  addPointer("pointer");
+  addPointer();
 });
 
 scene(
@@ -5286,6 +5512,8 @@ scene(
     retryScene = "dungeon",
     retryParams = { roomIndex: 0, hp: CONFIG.player.maxHp },
   } = {}) => {
+    const activeOst = retryScene === "dungeon" ? "dungeonOST" : "swordOST";
+    playBGM(activeOst, { volume: 0.025, detune: -180 });
     setCursor("none");
     setCamScale(1);
     setCamPos(center());
@@ -5306,7 +5534,7 @@ scene(
       wiggle(0.6),
     ]);
 
-makeButton({
+    makeButton({
       label: `Retry ${stageName}`,
       textSize: 28,
       w: 280,
@@ -5319,7 +5547,7 @@ makeButton({
         if (nextParams.swordState) {
           nextParams.swordState = cloneSwordState(nextParams.swordState);
         }
-        transitionTo(retryScene, nextParams); // <-- CHANGE THIS LINE
+        transitionTo(retryScene, nextParams);
       },
     });
 
@@ -5329,9 +5557,9 @@ makeButton({
       w: 190,
       h: 52,
       position: vec2(width() / 2, height() / 2 + 105),
-      onClick: () => transitionTo("menu"), // <-- CHANGE THIS LINE
+      onClick: () => transitionTo("menu"),
     });
-    addPointer("pointer");
+    addPointer();
   },
 );
 
